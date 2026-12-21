@@ -29,6 +29,7 @@ func main() {
 	if err := os.MkdirAll(cfg.siteDir, 0o755); err != nil {
 		fatal(err.Error())
 	}
+	sweepTmp()
 	loadSettings()
 	loadStats()
 	startThrottleSweeper()

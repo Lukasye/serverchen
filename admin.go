@@ -188,6 +188,12 @@ func adminRoute(w http.ResponseWriter, r *http.Request) error {
 		sendJSON(w, 200, map[string]any{"versions": listVersions()})
 		return nil
 
+	case "POST /api/versions/restore":
+		if err := restoreVersion(q.Get("id")); err != nil {
+			return err
+		}
+		return ok()
+
 	case "PUT /api/file":
 		rel, err := pathParam(r, true)
 		if err != nil {

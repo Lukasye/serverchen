@@ -31,8 +31,8 @@ so it fits a Raspberry Pi (images for `arm64`, 32-bit `arm/v7` and `amd64`).
 - **Settings** tab: *Request throttling* (on/off, N requests per minute per visitor IP on the public site; extra requests get
   HTTP 429; the admin port is never throttled; behind a reverse proxy all visitors share the proxy's IP) and *Versions*
   (keep the last N old versions, 0 = off, default 5). The whole site is saved as a `.tar.gz` before every archive upload
-  (in `VERSIONS_DIR`; there is no restore button, unpack a file yourself to roll back).
-  Single-file uploads and deletes are not versioned. Settings and versions live in the `/data` volume
+  and every restore (in `VERSIONS_DIR`). **Restore** next to a version replaces the site with it; the current site is
+  saved first, so a restore can be undone. Single-file uploads and deletes are not versioned. Settings and versions live in the `/data` volume
   (`SETTINGS_FILE`, `VERSIONS_DIR`; unset means settings in memory only and no version history).
 - **Content** lives on the host, not in the container, so it survives rebuilds and can also be edited with
   normal tools.
@@ -114,6 +114,8 @@ docker compose -f compose.local.yaml up -d --build
    complete extraction swaps out the old content. A failed upload leaves the old site untouched. Uploading to the root
    replaces the whole site, so upload to a subfolder to leave the rest alone.
 4. Before the swap the whole site is saved as a version (see **Settings** above), unless versions are off.
+5. The swap itself only renames folders, so the site is empty for milliseconds; the old content is deleted afterwards.
+   Unpacked files get the time of unpacking, not the archive's dates, so browsers always refetch changed pages.
 
 The admin page uploads archives only. To write a single file, use `PUT /api/file` or edit `./site` on the host.
 
@@ -159,7 +161,8 @@ Authenticate with the login session cookie, or `Authorization: Bearer <password>
 | GET | `/api/stats` | Page views and 2xx/3xx/4xx/5xx responses per hour for the last 7 days |
 | GET | `/api/settings` | `{throttle: {enabled, perMinute}, keepVersions, versionsAvailable, ...}` |
 | PUT | `/api/settings` | JSON with any of `throttle.enabled`, `throttle.perMinute` (1-100000), `keepVersions` (0-100); returns the new settings. Lowering `keepVersions` deletes the oldest versions |
-| GET | `/api/versions` | `{versions: [{id, time, size}]}`, newest first. Files are `VERSIONS_DIR/<id>.tgz` |
+| GET | `/api/versions` | `{versions: [{id, time, reason, size}]}`, newest first (`reason`: `upload` or `restore`, what replaced the site right after). Files are `VERSIONS_DIR/<id>.tgz` |
+| POST | `/api/versions/restore?id=` | Replace the whole site with that version; the current site is saved as a new version first |
 
 ```sh
 P=http://127.0.0.1:9090; H="Authorization: Bearer $ADMIN_PASSWORD"
@@ -191,7 +194,7 @@ curl -H "$H" -X DELETE "$P/api/file?path=old-folder"
 
 - No compression or TLS on the site server. Put Caddy/nginx/Traefik in front for those.
 - No in-browser file editor, single-file upload, rename or move; upload an archive or edit the host folder directly.
-- Versions are saved only before archive uploads and cannot be restored from the UI; unpack a `.tgz` from `VERSIONS_DIR` by hand. Single-file edits are not versioned. Back up the content folder if you need more history.
+- Versions are saved only before archive uploads and restores, and always cover the whole site. Single-file edits are not versioned. Back up the content folder if you need more history.
 - Single password, in-memory sessions, one admin at a time is fine but there is no per-user audit trail.
 
 ## Development
@@ -220,13 +223,13 @@ main.go          config check, start both servers, shutdown
 env.go           env parsing and limits
 auth.go          password check, sessions, lockout
 admin.go         admin routes, Origin check, security headers
-site.go          static file server (GET/HEAD, ranges, conditional GET)
+site.go          static file server (GET/HEAD, ranges, ETag, conditional GET)
 throttle.go      per-IP requests-per-minute limit for the site
 stats.go         visit counters
 settings.go      Settings tab values: validation, save/load
-versions.go      site snapshots before uploads, listing, pruning
+versions.go      site snapshots before uploads and restores, listing, pruning
 files.go         list / write / delete / download / zip
-archive.go       archive extraction and the replace-on-upload swap
+archive.go       archive extraction, the replace/restore swap
 fsutil.go        resolveSafe: path containment incl. symlinks
 httpx.go         status capture, access log, JSON helpers
 ui.html          the single-page admin UI (plain HTML + JS, embedded in the binary)

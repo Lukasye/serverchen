@@ -112,7 +112,7 @@
           <label>Keep the last <input id="keepN" type="number" min="0" step="1" class="num"> old versions (0 = off)</label>
           <button id="keepSave" class="solid">Save</button>
         </div>
-        <div class="muted">The whole site is saved before each archive upload. Lowering the number deletes the oldest versions.</div>
+        <div class="muted">The whole site is saved before each archive upload and each restore. Lowering the number deletes the oldest versions.</div>
         <table id="verList"></table>
       </div>
     </div>
@@ -355,10 +355,21 @@ function loadSettings() {
       var a = document.createElement('td');
       a.textContent = when(v.time); a.title = new Date(v.time).toISOString();
       var b = document.createElement('td');
-      b.className = 'muted'; b.textContent = 'before an upload';
+      b.className = 'muted'; b.textContent = v.reason === 'restore' ? 'before a restore' : 'before an upload';
       var c = document.createElement('td');
       c.className = 'num'; c.textContent = fmt(v.size);
-      tr.appendChild(a); tr.appendChild(b); tr.appendChild(c);
+      var d = document.createElement('td');
+      d.className = 'num';
+      var btn = document.createElement('button');
+      btn.textContent = 'Restore';
+      btn.onclick = function () {
+        if (!confirm('Replace the whole site with the version from ' + when(v.time) + '? The current site is saved as a new version first.')) return;
+        show('Restoring...');
+        api('POST', '/api/versions/restore?id=' + q(v.id)).then(function () { cwd = ''; return Promise.all([loadSettings(), go('')]); })
+          .then(function () { show('Restored ' + when(v.time)); }).catch(function (e) { show(e.message, true); });
+      };
+      d.appendChild(btn);
+      tr.appendChild(a); tr.appendChild(b); tr.appendChild(c); tr.appendChild(d);
       t.appendChild(tr);
     });
     if (s.versionsAvailable && !r[1].versions.length) {

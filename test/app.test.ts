@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -83,14 +83,14 @@ function makeZip(files: Record<string, string>): Buffer {
   return Buffer.concat([...locals, cd, end]);
 }
 
-async function makeTgz(files: Record<string, string | Buffer>): Promise<Buffer> {
+async function makeTgz(files: Record<string, string | Buffer>, mtime?: Date): Promise<Buffer> {
   const dir = mkdtempSync(path.join(root, 'tgz-'));
   for (const [name, content] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
     writeFileSync(path.join(dir, name), content);
   }
   const chunks: Buffer[] = [];
-  for await (const c of tar.c({ gzip: true, cwd: dir }, Object.keys(files).map((f) => f.split('/')[0]))) chunks.push(c as Buffer);
+  for await (const c of tar.c({ gzip: true, cwd: dir, ...(mtime && { mtime }) }, Object.keys(files).map((f) => f.split('/')[0]))) chunks.push(c as Buffer);
   return Buffer.concat(chunks);
 }
 
@@ -335,7 +335,13 @@ describe('site', () => {
   it('supports conditional GET', async () => {
     const first = await fetch(`${S}/about/`);
     const lm = first.headers.get('last-modified')!;
+    const etag = first.headers.get('etag')!;
     expect(lm).toBeTruthy();
+    expect(etag).toBeTruthy();
+    expect((await fetch(`${S}/about/`, { headers: { 'If-None-Match': etag } })).status).toBe(304);
+    expect((await fetch(`${S}/about/`, { headers: { 'If-None-Match': '"other"' } })).status).toBe(200);
+    // date-only clients: exact match, and only for a file that has been stable for 2 s
+    await new Promise((r) => setTimeout(r, 2100));
     expect((await fetch(`${S}/about/`, { headers: { 'If-Modified-Since': lm } })).status).toBe(304);
   });
 });
@@ -371,7 +377,7 @@ describe('throttle', () => {
 
 describe('versions', () => {
   const upload = (files: Record<string, string>) => api('POST', '/api/extract?path=', makeZip(files));
-  const versions = async () => (await (await api('GET', '/api/versions')).json()).versions as { id: string }[];
+  const versions = async () => (await (await api('GET', '/api/versions')).json()).versions as { id: string; reason: string }[];
   const site = (f: string) => readFileSync(path.join(siteDir, f), 'utf8');
 
   it('saves the old site on upload and keeps only N', async () => {
@@ -380,14 +386,60 @@ describe('versions', () => {
     await upload({ 'v.txt': 'two' });
     await upload({ 'v.txt': 'three' });
     await upload({ 'v.txt': 'four', 'extra.txt': 'x' });
-    expect(await versions()).toHaveLength(2); // pruned from 3 to the newest 2
+    const list = await versions();
+    expect(list).toHaveLength(2); // pruned to the newest 2
+    expect(list.every((v) => v.reason === 'upload')).toBe(true);
     expect(site('v.txt')).toBe('four');
+  });
+
+  it('restores a version, and the restore can itself be undone', async () => {
+    // newest saved version = the site as it was before the last upload
+    const [prev] = await versions();
+    expect((await api('POST', `/api/versions/restore?id=${prev.id}`)).status).toBe(200);
+    expect(site('v.txt')).toBe('three');
+    expect(existsSync(path.join(siteDir, 'extra.txt'))).toBe(false);
+    const after = await versions();
+    expect(after).toHaveLength(2);
+    expect(after[0].reason).toBe('restore');
+    expect((await api('POST', `/api/versions/restore?id=${after[0].id}`)).status).toBe(200);
+    expect(site('v.txt')).toBe('four');
+    expect(existsSync(path.join(siteDir, 'extra.txt'))).toBe(true);
+    // swapped-out content is deleted, nothing hidden is left behind
+    await new Promise((r) => setTimeout(r, 200));
+    expect(readdirSync(siteDir).filter((n) => n.startsWith('.sctmp-') && n !== '.sctmp-abc')).toEqual([]);
+  });
+
+  it('serves restored files fresh even for a browser that cached the other version', async () => {
+    await api('PUT', '/api/settings', JSON.stringify({ keepVersions: 3 }));
+    const fixed = new Date(0); // reproducible builds: every version has the same file dates
+    await api('POST', '/api/extract?path=', await makeTgz({ 'page.html': 'version A' }, fixed));
+    const a = await fetch(`${S}/page.html`);
+    const lm = a.headers.get('last-modified')!;
+    const etag = a.headers.get('etag')!;
+    expect(await a.text()).toBe('version A');
+    await api('POST', '/api/extract?path=', await makeTgz({ 'page.html': 'version B' }, fixed));
+    const [before] = await versions(); // site as it was with version A
+    const b = await fetch(`${S}/page.html`, { headers: { 'If-Modified-Since': lm, 'If-None-Match': etag } });
+    expect(b.status).toBe(200);
+    expect(await b.text()).toBe('version B');
+    await api('POST', `/api/versions/restore?id=${before.id}`);
+    const dateOnly = await fetch(`${S}/page.html`, { headers: { 'If-Modified-Since': lm } });
+    expect(dateOnly.status).toBe(200); // changed seconds ago: never a date-only 304
+    const again = await fetch(`${S}/page.html`, { headers: { 'If-Modified-Since': b.headers.get('last-modified')!, 'If-None-Match': b.headers.get('etag')! } });
+    expect(again.status).toBe(200);
+    expect(await again.text()).toBe('version A');
   });
 
   it('does not save a version when the upload fails', async () => {
     const before = await versions();
     expect((await api('POST', '/api/extract?path=', 'not an archive')).status).toBe(422);
     expect(await versions()).toEqual(before);
+  });
+
+  it('refuses bad or unknown ids', async () => {
+    expect((await api('POST', `/api/versions/restore?id=${q('../../etc/passwd')}`)).status).toBe(400);
+    expect((await api('POST', '/api/versions/restore?id=')).status).toBe(400);
+    expect((await api('POST', '/api/versions/restore?id=1234567890123-upload')).status).toBe(404);
   });
 
   it('keeps nothing when set to 0, and prunes when lowered', async () => {

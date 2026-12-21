@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -118,15 +119,11 @@ func siteHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && status == http.StatusOK && ext == ".html" {
 		countView()
 	}
-	// Whole seconds, as in the Last-Modified header. A 304 needs an exact match: files unpacked from an
-	// archive keep their old mtimes, so "client copy is newer" must not count as "unchanged".
+	// Last-Modified has whole seconds, so two different files saved within one second look alike, and a
+	// file unpacked from an archive can carry any date. The ETag (exact mtime + size) tells them apart;
+	// browsers send it back. A date-only client gets a 304 only on an exact date match for a file that
+	// has not changed for 2 s, so a stale copy can never look "unchanged".
 	lastModified := st.ModTime().UTC().Truncate(time.Second)
-	if status == http.StatusOK {
-		if since, err := http.ParseTime(r.Header.Get("If-Modified-Since")); err == nil && since.Equal(lastModified) {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-	}
 	h := w.Header()
 	if ct, ok := contentTypes[ext]; ok {
 		h.Set("Content-Type", ct)
@@ -141,8 +138,17 @@ func siteHandler(w http.ResponseWriter, r *http.Request) {
 	h.Set("Last-Modified", lastModified.Format(http.TimeFormat))
 	h.Set("X-Content-Type-Options", "nosniff")
 	if status == http.StatusOK {
-		// ServeContent adds Content-Length, HEAD handling and byte ranges. Its own date checks stay off
-		// because the modtime is zero; the exact-match check above replaces them.
+		h.Set("Etag", fmt.Sprintf(`"%x-%x"`, st.ModTime().UnixNano(), st.Size()))
+		if r.Header.Get("If-None-Match") == "" && time.Since(st.ModTime()) >= 2*time.Second {
+			if since, err := http.ParseTime(r.Header.Get("If-Modified-Since")); err == nil && since.Equal(lastModified) {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		}
+	}
+	if status == http.StatusOK {
+		// ServeContent adds Content-Length, HEAD handling, byte ranges and the If-None-Match check against
+		// the ETag above. Its own date checks stay off because the modtime is zero.
 		http.ServeContent(w, r, "", time.Time{}, f)
 		return
 	}

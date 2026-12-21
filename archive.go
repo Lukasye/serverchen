@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -14,7 +15,7 @@ import (
 
 // archiveName turns an archive entry name into a clean relative path, dropping `strip` leading
 // components. ok is false for entries to skip (the root, the stripped folder itself, macOS metadata).
-func archiveName(raw string, strip int) (name string, ok bool, err error) {
+func archiveName(raw string, strip int, trusted bool) (name string, ok bool, err error) {
 	if path.IsAbs(raw) {
 		return "", false, herr(422, "unsafe path in archive: "+raw)
 	}
@@ -32,7 +33,7 @@ func archiveName(raw string, strip int) (name string, ok bool, err error) {
 		}
 		parts = parts[strip:]
 	}
-	if parts[0] == "__MACOSX" || strings.HasPrefix(parts[len(parts)-1], "._") {
+	if !trusted && (parts[0] == "__MACOSX" || strings.HasPrefix(parts[len(parts)-1], "._")) {
 		return "", false, nil
 	}
 	return strings.Join(parts, "/"), true, nil
@@ -42,6 +43,7 @@ func archiveName(raw string, strip int) (name string, ok bool, err error) {
 type extractor struct {
 	stage string
 	total int64
+	limit int64 // cap on the total bytes written
 }
 
 func (x *extractor) target(name string) (string, error) {
@@ -63,7 +65,7 @@ func (x *extractor) dir(name string) error {
 	return nil
 }
 
-func (x *extractor) file(name string, r io.Reader, mode os.FileMode, mtime func(string)) error {
+func (x *extractor) file(name string, r io.Reader, mode os.FileMode) error {
 	t, err := x.target(name)
 	if err != nil {
 		return err
@@ -79,21 +81,19 @@ func (x *extractor) file(name string, r io.Reader, mode os.FileMode, mtime func(
 	if err != nil {
 		return herr(422, "cannot extract "+name)
 	}
-	n, err := io.Copy(f, io.LimitReader(r, cfg.maxExtract-x.total+1))
+	n, err := io.Copy(f, io.LimitReader(r, x.limit-x.total+1))
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	x.total += n
-	if x.total > cfg.maxExtract {
+	if x.total > x.limit {
 		return herr(413, "archive expands too large")
-	}
-	if mtime != nil {
-		mtime(t)
 	}
 	return err
 }
 
-func extractTar(file, stage string, strip int) error {
+// extractTar unpacks a .tar.gz into stage. trusted is for our own version snapshots: no size cap, nothing skipped.
+func extractTar(file, stage string, strip int, trusted bool) error {
 	f, err := os.Open(file)
 	if err != nil {
 		return err
@@ -104,7 +104,10 @@ func extractTar(file, stage string, strip int) error {
 	if err != nil {
 		return bad
 	}
-	x := &extractor{stage: stage}
+	x := &extractor{stage: stage, limit: cfg.maxExtract}
+	if trusted {
+		x.limit = math.MaxInt64 - 1
+	}
 	tr := tar.NewReader(gz)
 	for {
 		h, err := tr.Next()
@@ -114,7 +117,7 @@ func extractTar(file, stage string, strip int) error {
 		if err != nil {
 			return bad
 		}
-		name, ok, err := archiveName(h.Name, strip)
+		name, ok, err := archiveName(h.Name, strip, trusted)
 		if err != nil {
 			return err
 		}
@@ -125,8 +128,7 @@ func extractTar(file, stage string, strip int) error {
 		case tar.TypeDir:
 			err = x.dir(name)
 		case tar.TypeReg:
-			mt := h.ModTime
-			err = x.file(name, tr, os.FileMode(h.Mode), func(p string) { os.Chtimes(p, mt, mt) })
+			err = x.file(name, tr, os.FileMode(h.Mode))
 		default: // symlinks, hardlinks and special files are skipped
 		}
 		var he *httpError
@@ -155,9 +157,9 @@ func extractZip(file, stage string, strip int) error {
 	if declared > uint64(cfg.maxExtract) {
 		return herr(413, "archive expands too large")
 	}
-	x := &extractor{stage: stage}
+	x := &extractor{stage: stage, limit: cfg.maxExtract}
 	for _, f := range zr.File {
-		name, ok, err := archiveName(f.Name, strip)
+		name, ok, err := archiveName(f.Name, strip, false)
 		if err != nil {
 			return err
 		}
@@ -174,7 +176,7 @@ func extractZip(file, stage string, strip int) error {
 		if err != nil {
 			return herr(422, "invalid zip: "+err.Error())
 		}
-		err = x.file(name, rc, f.Mode(), nil)
+		err = x.file(name, rc, f.Mode())
 		rc.Close()
 		var he *httpError
 		if err != nil {
@@ -188,8 +190,10 @@ func extractZip(file, stage string, strip int) error {
 }
 
 // replaceContents fills a hidden staging dir first; only a complete fill replaces the old content
-// of dest. The old site is saved as a version just before the swap.
-func replaceContents(dest string, fill func(stage string) error) error {
+// of dest. The old site is saved as a version, then swapped out by renames only (see swap).
+// Files get the time they are unpacked, not the archive's dates: the site answers 304 only for an
+// exact Last-Modified match, so a restored page must never look unchanged to a browser's cache.
+func replaceContents(dest, reason string, fill func(stage string) error) error {
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return err
 	}
@@ -201,32 +205,78 @@ func replaceContents(dest string, fill func(stage string) error) error {
 	if err := fill(stage); err != nil {
 		return err
 	}
-	return exclusive(func() error {
-		if err := snapshot(); err != nil {
+	var old string
+	err := exclusive(func() error {
+		if err := snapshot(reason); err != nil {
 			return err
 		}
-		old, err := os.ReadDir(dest)
-		if err != nil {
-			return err
-		}
-		for _, e := range old {
-			if e.Name() != filepath.Base(stage) {
-				if err := os.RemoveAll(filepath.Join(dest, e.Name())); err != nil {
-					return err
-				}
-			}
-		}
-		fresh, err := os.ReadDir(stage)
-		if err != nil {
-			return err
-		}
-		for _, e := range fresh {
-			if err := os.Rename(filepath.Join(stage, e.Name()), filepath.Join(dest, e.Name())); err != nil {
-				return err
-			}
-		}
-		return nil
+		var err error
+		old, err = swap(dest, stage)
+		return err
 	})
+	if old != "" {
+		go os.RemoveAll(old) // slow part, off the request; a crash leaves it for sweepTmp at startup
+	}
+	return err
+}
+
+// swap moves dest's content into a hidden folder and the staged content into dest, using renames
+// only, so the site is empty for milliseconds, not for the time a recursive delete takes. If moving
+// the new content fails, the old content is put back. Returns the folder holding the old content.
+func swap(dest, stage string) (old string, err error) {
+	old = filepath.Join(dest, tmpName())
+	if err = os.Mkdir(old, 0o755); err != nil {
+		return "", err
+	}
+	// In-progress files of other requests (temp names) stay where they are.
+	names := func(dir string) []string {
+		var out []string
+		es, _ := os.ReadDir(dir)
+		for _, e := range es {
+			if !strings.HasPrefix(e.Name(), tmpPrefix) || dir == stage {
+				out = append(out, e.Name())
+			}
+		}
+		return out
+	}
+	var aside, placed []string
+	undo := func() {
+		for _, n := range placed {
+			os.RemoveAll(filepath.Join(dest, n))
+		}
+		for _, n := range aside {
+			os.Rename(filepath.Join(old, n), filepath.Join(dest, n))
+		}
+	}
+	for _, n := range names(dest) {
+		if err = os.Rename(filepath.Join(dest, n), filepath.Join(old, n)); err != nil {
+			undo()
+			return old, err
+		}
+		aside = append(aside, n)
+	}
+	for _, n := range names(stage) {
+		if err = os.Rename(filepath.Join(stage, n), filepath.Join(dest, n)); err != nil {
+			undo()
+			return old, err
+		}
+		placed = append(placed, n)
+	}
+	return old, nil
+}
+
+// restoreVersion replaces the whole site with a saved version. The current site is saved as a
+// new version first, so a restore can be undone.
+func restoreVersion(id string) error {
+	file, err := versionFile(id)
+	if err != nil {
+		return err
+	}
+	root, err := realRoot()
+	if err != nil {
+		return err
+	}
+	return replaceContents(root, "restore", func(stage string) error { return extractTar(file, stage, 0, true) })
 }
 
 // extractArchive unpacks an uploaded .zip or .tar.gz (detected by magic bytes) into a folder of the
@@ -261,9 +311,9 @@ func extractArchive(rel string, body io.Reader, strip int) error {
 	if !isGz && !isZip {
 		return herr(422, "unsupported archive (use .zip or .tar.gz)")
 	}
-	return replaceContents(dest, func(stage string) error {
+	return replaceContents(dest, "upload", func(stage string) error {
 		if isGz {
-			return extractTar(tmp.Name(), stage, strip)
+			return extractTar(tmp.Name(), stage, strip, false)
 		}
 		return extractZip(tmp.Name(), stage, strip)
 	})
