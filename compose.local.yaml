@@ -1,0 +1,22 @@
+# Local testing: build the image from this checkout instead of pulling from GHCR.
+#   docker compose -f compose.local.yaml up -d --build
+services:
+  serverchen:
+    image: serverchen:local
+    build: .
+    pull_policy: build
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
+      SITE_PUBLIC_PORT: ${SITE_PORT_HOST:-8080}   # for the Preview tab
+      SITE_PUBLIC_URL: ${SITE_PUBLIC_URL:-}
+      LOG_REQUESTS: ${LOG_REQUESTS:-}   # set to 1 to log each request
+    ports:
+      - "127.0.0.1:9090:9090"   # admin
+      - "127.0.0.1:${SITE_PORT_HOST:-8080}:8080"   # site
+    volumes:
+      - ${SITE_DIR_HOST:-./site}:/site
+      - stats:/data   # visit counters, settings, version history
+
+volumes:
+  stats:

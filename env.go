@@ -1,0 +1,103 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+)
+
+// tmpPrefix marks in-progress files; they are hidden from listings and never served.
+const tmpPrefix = ".sctmp-"
+
+type config struct {
+	password       string
+	adminHost      string
+	adminPort      int
+	siteHost       string
+	sitePort       int
+	sitePublicPort int    // port the browser uses to reach the site; 0 = same as sitePort
+	publicURL      string // optional public URL of the deployed site, for the Preview tab
+	logRequests    bool   // one access-log line per request on stdout
+	statsFile      string // empty: visit counters live in memory only
+	settingsFile   string // empty: settings live in memory only
+	versionsDir    string // empty: version history is unavailable
+	siteDir        string
+	maxUpload      int64 // bytes: single upload / archive
+	maxExtract     int64 // bytes: total after extraction
+}
+
+var cfg config
+
+func getenv(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}
+
+func port(name string, def int) (int, error) {
+	v := def
+	if s := os.Getenv(name); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return 0, fmt.Errorf("%s must be 1-65535", name)
+		}
+		v = n
+	}
+	if v < 1 || v > 65535 {
+		return 0, fmt.Errorf("%s must be 1-65535", name)
+	}
+	return v, nil
+}
+
+func megabytes(name string, def float64) (int64, error) {
+	v := def
+	if s := os.Getenv(name); s != "" {
+		n, err := strconv.ParseFloat(s, 64)
+		if err != nil || n <= 0 {
+			return 0, fmt.Errorf("%s must be a positive number", name)
+		}
+		v = n
+	}
+	return int64(v * 1024 * 1024), nil
+}
+
+var truthy = regexp.MustCompile(`(?i)^(1|true|yes|on)$`)
+
+func loadConfig() error {
+	var err error
+	c := config{
+		password:     os.Getenv("ADMIN_PASSWORD"),
+		adminHost:    getenv("ADMIN_HOST", "127.0.0.1"),
+		siteHost:     getenv("SITE_HOST", "0.0.0.0"),
+		publicURL:    os.Getenv("SITE_PUBLIC_URL"),
+		logRequests:  truthy.MatchString(os.Getenv("LOG_REQUESTS")),
+		statsFile:    os.Getenv("STATS_FILE"),
+		settingsFile: os.Getenv("SETTINGS_FILE"),
+		versionsDir:  os.Getenv("VERSIONS_DIR"),
+	}
+	if c.adminPort, err = port("ADMIN_PORT", 9090); err != nil {
+		return err
+	}
+	if c.sitePort, err = port("SITE_PORT", 8080); err != nil {
+		return err
+	}
+	if os.Getenv("SITE_PUBLIC_PORT") != "" {
+		if c.sitePublicPort, err = port("SITE_PUBLIC_PORT", 0); err != nil {
+			return err
+		}
+	}
+	if c.maxUpload, err = megabytes("MAX_UPLOAD_MB", 200); err != nil {
+		return err
+	}
+	if c.maxExtract, err = megabytes("MAX_EXTRACT_MB", 1024); err != nil {
+		return err
+	}
+	if c.siteDir, err = filepath.Abs(getenv("SITE_DIR", "site")); err != nil {
+		return err
+	}
+	cfg = c
+	return nil
+}

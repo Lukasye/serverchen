@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>serverchen</title>
+<style>
+  :root { --ink: #111; --paper: #fff; --soft: #f5f5f5; --line: #e4e4e4; --mute: #6b6b6b; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 0; background: var(--soft); color: var(--ink); }
+  input, button { font: inherit; color: inherit; }
+  a { color: inherit; }
+  button, .btn { display: inline-block; padding: .4rem .85rem; border: 1px solid var(--ink); border-radius: 6px; background: var(--paper); cursor: pointer; }
+  button:hover:enabled, .btn:hover { background: var(--ink); color: var(--paper); }
+  button:disabled { opacity: .3; cursor: default; }
+  button.solid { background: var(--ink); color: var(--paper); }
+  button.solid:hover:enabled { background: #333; }
+  :focus-visible, .btn:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  .login { max-width: 320px; margin: 18vh auto 0; padding: 2rem; background: var(--paper); border: 1px solid var(--ink); border-radius: 12px; box-shadow: 6px 6px 0 var(--ink); display: flex; flex-direction: column; gap: .8rem; }
+  .login h1 { margin: 0; font-size: 1.5rem; }
+  .login p { margin: -.6rem 0 .4rem; color: var(--mute); }
+  .login input { padding: .55rem .7rem; border: 1px solid var(--ink); border-radius: 6px; }
+  .login button { padding: .55rem; }
+
+  header { background: var(--ink); color: var(--paper); }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 0 1rem; }
+  body.wide .wrap { max-width: 1200px; }
+  header .top { display: flex; justify-content: space-between; align-items: center; padding-top: .8rem; }
+  header strong { font-size: 1.15rem; letter-spacing: .02em; }
+  header button { background: transparent; color: var(--paper); border-color: #555; }
+  header button:hover:enabled { background: var(--paper); color: var(--ink); }
+  .tabs { display: flex; gap: .25rem; margin-top: .8rem; }
+  .tabs button { border: 0; border-radius: 8px 8px 0 0; padding: .5rem 1.1rem; }
+  .tabs button.on { background: var(--soft); color: var(--ink); font-weight: 600; }
+  header :focus-visible { outline-color: var(--paper); }
+
+  main.wrap { padding-top: 1.2rem; }
+  .card { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: .4rem 1rem; margin-bottom: 1rem; overflow-x: auto; }
+  .bar { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: .6rem 0; }
+  .bar .grow { flex: 1; overflow-wrap: anywhere; }
+  .btn { position: relative; overflow: hidden; }
+  .btn input { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
+  input[type=checkbox] { accent-color: var(--ink); }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: .5rem .4rem; border-bottom: 1px solid var(--line); }
+  tr:last-child td { border-bottom: 0; }
+  tr:hover td { background: var(--soft); }
+  td.num { text-align: right; color: var(--mute); white-space: nowrap; }
+  td button { padding: .15rem .6rem; font-size: .85rem; color: var(--ink); }
+  a.dir { font-weight: 600; cursor: pointer; }
+  a.dir:hover { text-decoration: underline; }
+  .muted { color: var(--mute); }
+  input.num { width: 6rem; padding: .25rem .4rem; border: 1px solid var(--ink); border-radius: 6px; }
+
+  .msg { max-width: 828px; margin: 1rem auto; padding: .6rem .9rem; background: var(--paper); border: 1px solid var(--line); border-left: 4px solid var(--ink); border-radius: 6px; white-space: pre-wrap; }
+  .msg.err { border: 2px solid var(--ink); font-weight: 600; }
+  #prog { margin: .6rem 0; }
+  progress { width: 100%; accent-color: var(--ink); }
+  iframe { width: 100%; height: 75vh; border: 1px solid var(--ink); border-radius: 10px; background: var(--paper); }
+  .chart { display: flex; align-items: flex-end; gap: 1px; height: 90px; margin: .6rem 0; border-bottom: 1px solid var(--ink); }
+  .chart i { flex: 1; background: var(--ink); }
+</style>
+</head>
+<body>
+<form id="loginForm" class="login">
+  <h1>serverchen</h1>
+  <p>Sign in to manage your site.</p>
+  <input id="password" type="password" placeholder="Password" aria-label="Password" autocomplete="current-password" autofocus>
+  <button type="submit" class="solid">Log in</button>
+</form>
+
+<div id="app" hidden>
+  <header>
+    <div class="wrap">
+      <div class="top"><strong>serverchen</strong><button id="logout">Log out</button></div>
+      <nav class="tabs">
+        <button id="tabFiles" class="on">Files</button>
+        <button id="tabPreview">Preview</button>
+        <button id="tabStatus">Visits</button>
+        <button id="tabSettings">Settings</button>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <div id="panePreview" hidden>
+      <div class="bar"><button id="reload">Reload</button><a id="siteLink" target="_blank" rel="noopener">Open in new tab</a></div>
+      <iframe id="frame" title="Site preview" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>
+    </div>
+    <div id="paneStatus" hidden>
+      <div class="card">
+        <div class="bar"><b>Visits, last 7 days (per hour)</b></div>
+        <div class="muted" id="totals"></div>
+        <div class="chart" id="chart"></div>
+      </div>
+    </div>
+    <div id="paneSettings" hidden>
+      <div class="card">
+        <div class="bar"><b>Request throttling</b></div>
+        <div class="bar">
+          <label><input id="thrOn" type="checkbox"> limit the public site</label>
+          <label>to <input id="thrMax" type="number" min="1" step="1" class="num"> requests per minute per visitor IP</label>
+        </div>
+        <div class="muted">Extra requests get HTTP 429 until the minute is over. Behind a reverse proxy all visitors share the proxy's IP.</div>
+        <div class="bar"><button id="thrSave" class="solid">Save</button></div>
+      </div>
+      <div class="card">
+        <div class="bar"><b>Versions</b></div>
+        <div class="muted" id="verOff" hidden>Version history is not configured (set VERSIONS_DIR).</div>
+        <div class="bar">
+          <label>Keep the last <input id="keepN" type="number" min="0" step="1" class="num"> old versions (0 = off)</label>
+          <button id="keepSave" class="solid">Save</button>
+        </div>
+        <div class="muted">The whole site is saved before each archive upload. Lowering the number deletes the oldest versions.</div>
+        <table id="verList"></table>
+      </div>
+    </div>
+    <div id="paneFiles">
+      <div class="card">
+        <div class="bar">
+          <label class="btn">Upload archive (.zip / .tar.gz)<input id="archive" type="file" accept=".zip,.tgz,.gz"></label>
+          <label><input id="strip" type="checkbox" checked> strip top-level folder</label>
+        </div>
+      </div>
+      <div id="prog" class="msg" hidden><div id="progText"></div><progress id="progBar" max="100"></progress></div>
+      <div class="card">
+        <div class="bar">
+          <button id="up">&#8593; Up</button>
+          <b id="cwd" class="grow">/</b>
+          <button id="mkdir">New folder</button>
+          <button id="zip" class="solid">Download as .zip</button>
+        </div>
+        <table id="list"></table>
+      </div>
+      <div class="muted" id="info"></div>
+    </div>
+  </main>
+</div>
+<div id="msg" class="msg" hidden></div>
+
+<script>
+var cwd = '';
+var $ = function (id) { return document.getElementById(id); };
+
+function show(text, isErr) {
+  $('msg').hidden = !text;
+  $('msg').textContent = text || '';
+  $('msg').className = 'msg' + (isErr ? ' err' : '');
+}
+function q(p) { return encodeURIComponent(p); }
+function join(a, b) { return a ? a + '/' + b : b; }
+function fmt(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
+
+function setLoggedIn(on) {
+  $('loginForm').hidden = on;
+  $('app').hidden = !on;
+}
+
+function api(method, path, body, contentType) {
+  var headers = {};
+  if (body !== undefined && !contentType) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(body); }
+  if (contentType) headers['Content-Type'] = contentType;
+  return fetch(path, { method: method, headers: headers, body: body }).then(function (r) {
+    return r.text().then(function (t) {
+      var data = t ? JSON.parse(t) : {};
+      if (r.status === 401 && path !== '/api/login') setLoggedIn(false);
+      if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+      return data;
+    });
+  });
+}
+
+function render(d) {
+  cwd = d.path;
+  $('cwd').textContent = '/' + cwd;
+  $('up').disabled = !cwd;
+  var t = $('list');
+  t.textContent = '';
+  d.entries.forEach(function (e) {
+    var tr = document.createElement('tr');
+    var name = document.createElement('td');
+    if (e.type === 'dir') {
+      var a = document.createElement('a');
+      a.className = 'dir'; a.textContent = e.name + '/';
+      a.onclick = function () { go(join(cwd, e.name)); };
+      name.appendChild(a);
+    } else { name.textContent = e.name; }
+    var size = document.createElement('td');
+    size.className = 'num'; size.textContent = e.type === 'file' ? fmt(e.size) : '';
+    var date = document.createElement('td');
+    date.className = 'num'; date.textContent = new Date(e.mtime).toISOString().slice(0, 16).replace('T', ' ');
+    var act = document.createElement('td');
+    act.className = 'num';
+    if (e.type === 'file') {
+      var dl = document.createElement('button');
+      dl.textContent = 'Download';
+      dl.onclick = function () { download(join(cwd, e.name), e.name); };
+      act.appendChild(dl);
+      act.appendChild(document.createTextNode(' '));
+    }
+    var del = document.createElement('button');
+    del.textContent = 'Delete';
+    del.onclick = function () {
+      if (confirm('Delete ' + e.name + (e.type === 'dir' ? ' and everything in it?' : '?'))) {
+        run(function () { return api('DELETE', '/api/file?path=' + q(join(cwd, e.name))); }, 'Deleted ' + e.name);
+      }
+    };
+    act.appendChild(del);
+    tr.appendChild(name); tr.appendChild(size); tr.appendChild(date); tr.appendChild(act);
+    t.appendChild(tr);
+  });
+  if (!d.entries.length) { var tr2 = document.createElement('tr'); var td = document.createElement('td'); td.className = 'muted'; td.textContent = '(empty)'; tr2.appendChild(td); t.appendChild(tr2); }
+}
+
+function go(p) { return api('GET', '/api/files?path=' + q(p)).then(render); }
+function refresh() { return go(cwd); }
+
+function run(fn, okText) {
+  show('Working...');
+  return fn().then(refresh).then(function () { show(okText); }).catch(function (e) { show(e.message, true); });
+}
+
+// pct === null shows an indeterminate bar.
+function progress(text, pct) {
+  $('prog').hidden = !text;
+  $('progText').textContent = text || '';
+  if (pct === null || pct === undefined) $('progBar').removeAttribute('value');
+  else $('progBar').value = pct;
+}
+
+function save(url, name, onBytes) {
+  return fetch(url).then(function (r) {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    var reader = r.body.getReader();
+    var chunks = [];
+    var got = 0;
+    function read() {
+      return reader.read().then(function (x) {
+        if (x.done) return new Blob(chunks);
+        chunks.push(x.value);
+        got += x.value.length;
+        onBytes(got, Number(r.headers.get('Content-Length')));
+        return read();
+      });
+    }
+    return read();
+  }).then(function (b) {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(b); a.download = name; a.click();
+  });
+}
+
+function download(p, name) {
+  show('');
+  progress('Downloading ' + name, null);
+  save('/api/file?path=' + q(p), name, function (got, total) {
+    var pct = total ? Math.floor(got * 100 / total) : null;
+    progress('Downloading ' + name + ': ' + fmt(got) + ' of ' + fmt(total), pct);
+  }).then(function () { progress(''); }).catch(function (e) { progress(''); show(e.message, true); });
+}
+
+// The zip is compressed while it streams, so its final size is unknown. The percentage
+// is the share of source bytes the server has compressed, polled from /api/zip-progress.
+function zipDownload() {
+  var name = (cwd ? cwd.split('/').pop() : 'site') + '.zip';
+  var id = Date.now() + '-' + Math.random().toString(36).slice(2);
+  var got = 0;
+  var pct = null;
+  var finished = false;
+  function draw() {
+    progress('Compressing and downloading ' + name + ': ' + (pct === null ? '' : pct + '%, ') + fmt(got) + ' received', pct);
+  }
+  var timer = setInterval(function () {
+    api('GET', '/api/zip-progress?id=' + id).then(function (d) {
+      if (finished || !d.total) return;
+      pct = Math.min(100, Math.floor(d.done * 100 / d.total));
+      draw();
+    }).catch(function () {});
+  }, 500);
+  function stop() { finished = true; clearInterval(timer); progress(''); $('zip').disabled = false; }
+  $('zip').disabled = true;
+  show('');
+  draw();
+  save('/api/zip?path=' + q(cwd) + '&id=' + id, name, function (n) { got = n; draw(); })
+    .then(function () { stop(); show('Downloaded ' + name); })
+    .catch(function (e) { stop(); show(e.message, true); });
+}
+
+var statusTimer = null;
+function codes(h) { return '2xx ' + h.s2xx + ', 3xx ' + h.s3xx + ', 4xx ' + h.s4xx + ', 5xx ' + h.s5xx; }
+function loadStats() {
+  return api('GET', '/api/stats').then(function (d) {
+    var max = 1;
+    var day = { views: 0 };
+    var week = { views: 0, s2xx: 0, s3xx: 0, s4xx: 0, s5xx: 0 };
+    d.hours.forEach(function (h, i) {
+      max = Math.max(max, h.views);
+      if (i >= d.hours.length - 24) day.views += h.views;
+      Object.keys(week).forEach(function (k) { week[k] += h[k]; });
+    });
+    $('totals').textContent = 'Page views: ' + day.views + ' in 24 h, ' + week.views + ' in 7 days. Responses in 7 days: ' + codes(week) + '.';
+    var box = $('chart');
+    box.textContent = '';
+    d.hours.forEach(function (h) {
+      var bar = document.createElement('i');
+      bar.style.height = (h.views * 100 / max) + '%';
+      bar.title = new Date(h.time).toLocaleString() + ': ' + h.views + ' views, ' + codes(h);
+      box.appendChild(bar);
+    });
+  }).catch(function (e) { show(e.message, true); });
+}
+var siteUrl = '';
+function loadPreview() { $('frame').src = siteUrl; }
+function tab(name) {
+  var st = name === 'status';
+  var pv = name === 'preview';
+  var se = name === 'settings';
+  var other = st || pv || se;
+  $('paneStatus').hidden = !st; $('panePreview').hidden = !pv; $('paneSettings').hidden = !se; $('paneFiles').hidden = other;
+  $('tabStatus').className = st ? 'on' : ''; $('tabPreview').className = pv ? 'on' : ''; $('tabSettings').className = se ? 'on' : '';
+  $('tabFiles').className = other ? '' : 'on';
+  document.body.className = pv ? 'wide' : '';
+  if (pv) loadPreview();
+  if (se) loadSettings();
+  clearInterval(statusTimer);
+  if (st) { loadStats(); statusTimer = setInterval(loadStats, 30000); }
+}
+$('tabFiles').onclick = function () { tab('files'); };
+$('tabStatus').onclick = function () { tab('status'); };
+$('tabPreview').onclick = function () { tab('preview'); };
+$('tabSettings').onclick = function () { tab('settings'); };
+$('reload').onclick = loadPreview;
+$('zip').onclick = zipDownload;
+
+function when(ms) {
+  var d = new Date(ms);
+  var p = function (n, w) { return String(n).padStart(w || 2, '0'); };
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()) + '.' + p(d.getMilliseconds(), 3);
+}
+function loadSettings() {
+  return Promise.all([api('GET', '/api/settings'), api('GET', '/api/versions')]).then(function (r) {
+    var s = r[0];
+    $('thrOn').checked = s.throttle.enabled;
+    $('thrMax').value = s.throttle.perMinute;
+    $('thrMax').max = s.maxPerMinute;
+    $('keepN').value = s.keepVersions;
+    $('keepN').max = s.maxKeep;
+    $('verOff').hidden = s.versionsAvailable;
+    $('keepN').disabled = $('keepSave').disabled = !s.versionsAvailable;
+    var t = $('verList');
+    t.textContent = '';
+    r[1].versions.forEach(function (v) {
+      var tr = document.createElement('tr');
+      var a = document.createElement('td');
+      a.textContent = when(v.time); a.title = new Date(v.time).toISOString();
+      var b = document.createElement('td');
+      b.className = 'muted'; b.textContent = 'before an upload';
+      var c = document.createElement('td');
+      c.className = 'num'; c.textContent = fmt(v.size);
+      tr.appendChild(a); tr.appendChild(b); tr.appendChild(c);
+      t.appendChild(tr);
+    });
+    if (s.versionsAvailable && !r[1].versions.length) {
+      var e = document.createElement('tr'); var td = document.createElement('td'); td.className = 'muted'; td.textContent = '(no saved versions)'; e.appendChild(td); t.appendChild(e);
+    }
+  }).catch(function (e) { show(e.message, true); });
+}
+function saveSettings(body, okText) {
+  show('Working...');
+  return api('PUT', '/api/settings', body).then(loadSettings).then(function () { show(okText); }).catch(function (e) { show(e.message, true); });
+}
+$('thrSave').onclick = function () {
+  saveSettings({ throttle: { enabled: $('thrOn').checked, perMinute: Number($('thrMax').value) } }, 'Throttling saved');
+};
+$('keepSave').onclick = function () { saveSettings({ keepVersions: Number($('keepN').value) }, 'Version setting saved'); };
+
+function start() {
+  return api('GET', '/api/info').then(function (i) {
+    $('info').textContent = 'Site on port ' + i.sitePort + ' - content dir ' + i.siteDir;
+    siteUrl = i.publicUrl || location.protocol + '//' + location.hostname + ':' + i.sitePort + '/';
+    $('siteLink').href = siteUrl;
+    setLoggedIn(true);
+    return go('');
+  });
+}
+
+$('loginForm').onsubmit = function (ev) {
+  ev.preventDefault();
+  show('');
+  api('POST', '/api/login', { password: $('password').value })
+    .then(function () { $('password').value = ''; return start(); })
+    .catch(function (e) { show(e.message, true); });
+};
+$('logout').onclick = function () { api('POST', '/api/logout').then(function () { setLoggedIn(false); show(''); }); };
+$('up').onclick = function () { go(cwd.split('/').slice(0, -1).join('/')).catch(function (e) { show(e.message, true); }); };
+$('mkdir').onclick = function () {
+  var n = prompt('Folder name');
+  if (n) run(function () { return api('POST', '/api/mkdir?path=' + q(join(cwd, n))); }, 'Created ' + n);
+};
+$('archive').onchange = function () {
+  var f = $('archive').files[0];
+  $('archive').value = '';
+  if (f) run(function () { return api('POST', '/api/extract?path=' + q(cwd) + ($('strip').checked ? '&strip=1' : ''), f, 'application/octet-stream'); }, 'Extracted ' + f.name);
+};
+
+start().catch(function () { setLoggedIn(false); });
+</script>
+</body>
+</html>

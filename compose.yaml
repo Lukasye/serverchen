@@ -1,0 +1,23 @@
+services:
+  serverchen:
+    # Built and published by CI (.github/workflows/ci.yml). Pin a tag, e.g. :1.0.0, for reproducible deploys.
+    image: ghcr.io/lukasye/serverchen:latest
+    restart: unless-stopped
+    # Must own the mounted site dir on the host (Linux: id -u / id -g).
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
+      SITE_PUBLIC_PORT: ${SITE_PORT_HOST:-8080}   # for the Preview tab
+      SITE_PUBLIC_URL: ${SITE_PUBLIC_URL:-}
+      LOG_REQUESTS: ${LOG_REQUESTS:-}   # set to 1 to log each request (see `docker compose logs -f`)
+    # Container ports are constants (site 8080, admin 9090, set in the image).
+    # Change only the left side to move them on the host. Set the site's host port with SITE_PORT_HOST in .env.
+    ports:
+      - "127.0.0.1:9090:9090"   # admin: host loopback only
+      - "${SITE_PORT_HOST:-8080}:8080"   # site; drop this line if only other containers reach it
+    volumes:
+      - ${SITE_DIR_HOST:-./site}:/site
+      - stats:/data   # visit counters
+
+volumes:
+  stats:
