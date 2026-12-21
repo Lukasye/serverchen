@@ -430,6 +430,27 @@ describe('versions', () => {
     expect(await again.text()).toBe('version A');
   });
 
+  it('notes the uploaded file name and sizes with each version', async () => {
+    await api('PUT', '/api/settings', JSON.stringify({ keepVersions: 5 }));
+    await upload({ 'n.txt': 'before' });
+    const zip = makeZip({ 'n.txt': 'after', 'm.txt': 'more' });
+    const r = await api('POST', `/api/extract?path=&name=${q('/evil/dir\\my site.zip')}&size=${zip.length}`, zip);
+    expect(r.status).toBe(200);
+    const all = (await (await api('GET', '/api/versions')).json()).versions;
+    expect(all[0]).toMatchObject({ reason: 'upload', file: 'my site.zip', archiveSize: zip.length, siteBytes: 6, files: 1 });
+    expect(all[0].size).toBeGreaterThan(0);
+  });
+
+  it('refuses an upload whose size differs from what the browser announced', async () => {
+    const zip = makeZip({ 'cut.txt': 'x' });
+    const before = await versions();
+    const r = await api('POST', `/api/extract?path=&name=cut.zip&size=${zip.length + 100}`, zip);
+    expect(r.status).toBe(400);
+    expect((await r.json()).error).toMatch(/incomplete: received \d+ of \d+ bytes/);
+    expect(existsSync(path.join(siteDir, 'cut.txt'))).toBe(false);
+    expect(await versions()).toEqual(before);
+  });
+
   it('does not save a version when the upload fails', async () => {
     const before = await versions();
     expect((await api('POST', '/api/extract?path=', 'not an archive')).status).toBe(422);

@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bufio"
 	"compress/gzip"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -20,10 +21,28 @@ import (
 // Version history: a .tar.gz snapshot of the whole site, taken just before an archive upload
 // replaces its content. Only the newest keepVersions snapshots are kept.
 type Version struct {
-	ID     string `json:"id"`
-	Time   int64  `json:"time"`   // ms since the epoch
-	Reason string `json:"reason"` // what replaced the site right after: upload | restore
-	Size   int64  `json:"size"`
+	ID          string `json:"id"`
+	Time        int64  `json:"time"`        // ms since the epoch
+	Reason      string `json:"reason"`      // what replaced the site right after: upload | restore
+	Size        int64  `json:"size"`        // the stored .tgz
+	File        string `json:"file"`        // the uploaded archive that replaced it, or the version id for a restore
+	ArchiveSize int64  `json:"archiveSize"` // size of that uploaded archive in bytes
+	SiteBytes   int64  `json:"siteBytes"`   // total size of the saved site's files, uncompressed
+	Files       int    `json:"files"`       // number of files in it
+}
+
+// replacedBy says what is about to replace the site, for the version's notes.
+type replacedBy struct {
+	File string
+	Size int64
+}
+
+// notes is saved as <id>.json next to the snapshot.
+type notes struct {
+	File        string `json:"file"`
+	ArchiveSize int64  `json:"archiveSize"`
+	SiteBytes   int64  `json:"siteBytes"`
+	Files       int    `json:"files"`
 }
 
 var versionID = regexp.MustCompile(`^(\d{13})-(upload|restore)$`)
@@ -54,7 +73,14 @@ func listVersions() []Version {
 			continue
 		}
 		t, _ := strconv.ParseInt(m[1], 10, 64)
-		out = append(out, Version{id, t, m[2], info.Size()})
+		v := Version{ID: id, Time: t, Reason: m[2], Size: info.Size()}
+		if b, err := os.ReadFile(filepath.Join(cfg.versionsDir, id+".json")); err == nil {
+			var n notes
+			if json.Unmarshal(b, &n) == nil {
+				v.File, v.ArchiveSize, v.SiteBytes, v.Files = n.File, n.ArchiveSize, n.SiteBytes, n.Files
+			}
+		}
+		out = append(out, v)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Time > out[j].Time })
 	return out
@@ -66,6 +92,7 @@ func pruneVersions() {
 	if vs := listVersions(); len(vs) > keep {
 		for _, v := range vs[keep:] {
 			os.Remove(filepath.Join(cfg.versionsDir, v.ID+".tgz"))
+			os.Remove(filepath.Join(cfg.versionsDir, v.ID+".json"))
 		}
 	}
 }
@@ -87,7 +114,7 @@ func versionFile(id string) (string, error) {
 
 // snapshot saves the current site as a new version. reason says what is about to replace it.
 // Does nothing when history is off.
-func snapshot(reason string) error {
+func snapshot(reason string, by replacedBy) error {
 	if cfg.versionsDir == "" || getSettings().KeepVersions < 1 {
 		return nil
 	}
@@ -103,10 +130,16 @@ func snapshot(reason string) error {
 	}
 	tmp := filepath.Join(cfg.versionsDir, tmpName())
 	defer os.Remove(tmp)
-	if err := writeSnapshot(tmp, root); err != nil {
+	n, err := writeSnapshot(tmp, root)
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, filepath.Join(cfg.versionsDir, fmt.Sprintf("%d-%s.tgz", time.Now().UnixMilli(), reason))); err != nil {
+	n.File, n.ArchiveSize = by.File, by.Size
+	id := fmt.Sprintf("%d-%s", time.Now().UnixMilli(), reason)
+	if b, err := json.Marshal(n); err == nil {
+		writeFileAtomic(filepath.Join(cfg.versionsDir, id+".json"), b) // notes are optional; the snapshot is not
+	}
+	if err := os.Rename(tmp, filepath.Join(cfg.versionsDir, id+".tgz")); err != nil {
 		return err
 	}
 	pruneVersions()
@@ -124,10 +157,10 @@ func isEmpty(root string) bool {
 	return true
 }
 
-func writeSnapshot(file, root string) error {
+func writeSnapshot(file, root string) (n notes, err error) {
 	out, err := os.Create(file)
 	if err != nil {
-		return err
+		return n, err
 	}
 	// Fast gzip and big writes: snapshots run on every upload, on a small CPU and an SD card.
 	buf := bufio.NewWriterSize(out, 256<<10)
@@ -169,7 +202,9 @@ func writeSnapshot(file, root string) error {
 			return err
 		}
 		defer f.Close()
-		_, err = io.CopyN(tw, f, h.Size)
+		copied, err := io.CopyN(tw, f, h.Size)
+		n.Files++
+		n.SiteBytes += copied
 		return err
 	})
 	for _, c := range []io.Closer{tw, gz} {
@@ -183,7 +218,7 @@ func writeSnapshot(file, root string) error {
 	if err := out.Close(); werr == nil {
 		werr = err
 	}
-	return werr
+	return n, werr
 }
 
 // sweepTmp removes leftovers of requests that were cut short by a crash. Nothing is in progress at startup.

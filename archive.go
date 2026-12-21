@@ -5,7 +5,9 @@ import (
 	"archive/zip"
 	"compress/gzip"
 	"errors"
+	"fmt"
 	"io"
+	"log"
 	"math"
 	"os"
 	"path"
@@ -65,7 +67,8 @@ func (x *extractor) dir(name string) error {
 	return nil
 }
 
-func (x *extractor) file(name string, r io.Reader, mode os.FileMode) error {
+// file writes one entry. want is the size the archive declares for it; the bytes actually read must match.
+func (x *extractor) file(name string, r io.Reader, mode os.FileMode, want int64) error {
 	t, err := x.target(name)
 	if err != nil {
 		return err
@@ -88,6 +91,9 @@ func (x *extractor) file(name string, r io.Reader, mode os.FileMode) error {
 	x.total += n
 	if x.total > x.limit {
 		return herr(413, "archive expands too large")
+	}
+	if err == nil && n != want {
+		return herr(422, fmt.Sprintf("size mismatch for %s: archive says %d bytes, got %d", name, want, n))
 	}
 	return err
 }
@@ -128,7 +134,7 @@ func extractTar(file, stage string, strip int, trusted bool) error {
 		case tar.TypeDir:
 			err = x.dir(name)
 		case tar.TypeReg:
-			err = x.file(name, tr, os.FileMode(h.Mode))
+			err = x.file(name, tr, os.FileMode(h.Mode), h.Size)
 		default: // symlinks, hardlinks and special files are skipped
 		}
 		var he *httpError
@@ -176,7 +182,7 @@ func extractZip(file, stage string, strip int) error {
 		if err != nil {
 			return herr(422, "invalid zip: "+err.Error())
 		}
-		err = x.file(name, rc, f.Mode())
+		err = x.file(name, rc, f.Mode(), int64(f.UncompressedSize64))
 		rc.Close()
 		var he *httpError
 		if err != nil {
@@ -193,7 +199,7 @@ func extractZip(file, stage string, strip int) error {
 // of dest. The old site is saved as a version, then swapped out by renames only (see swap).
 // Files get the time they are unpacked, not the archive's dates: the site answers 304 only for an
 // exact Last-Modified match, so a restored page must never look unchanged to a browser's cache.
-func replaceContents(dest, reason string, fill func(stage string) error) error {
+func replaceContents(dest, reason string, by replacedBy, fill func(stage string) error) error {
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return err
 	}
@@ -207,7 +213,7 @@ func replaceContents(dest, reason string, fill func(stage string) error) error {
 	}
 	var old string
 	err := exclusive(func() error {
-		if err := snapshot(reason); err != nil {
+		if err := snapshot(reason, by); err != nil {
 			return err
 		}
 		var err error
@@ -276,12 +282,15 @@ func restoreVersion(id string) error {
 	if err != nil {
 		return err
 	}
-	return replaceContents(root, "restore", func(stage string) error { return extractTar(file, stage, 0, true) })
+	return replaceContents(root, "restore", replacedBy{File: id}, func(stage string) error { return extractTar(file, stage, 0, true) })
 }
 
 // extractArchive unpacks an uploaded .zip or .tar.gz (detected by magic bytes) into a folder of the
 // site, replacing that folder's content.
-func extractArchive(rel string, body io.Reader, strip int) error {
+//
+// name and declared are what the browser says it sent (file name and size, 0 = unknown). The bytes
+// received must match the declared size, so a cut-off upload is refused instead of half unpacked.
+func extractArchive(rel string, body io.Reader, strip int, name string, declared int64) error {
 	dest, err := resolveSafe(rel)
 	if err != nil {
 		return err
@@ -299,6 +308,10 @@ func extractArchive(rel string, body io.Reader, strip int) error {
 	if n > cfg.maxUpload {
 		return herr(413, "archive too large")
 	}
+	if declared > 0 && n != declared {
+		return herr(400, fmt.Sprintf("upload incomplete: received %d of %d bytes", n, declared))
+	}
+	name = cleanName(name)
 	f, err := os.Open(tmp.Name())
 	if err != nil {
 		return err
@@ -311,10 +324,32 @@ func extractArchive(rel string, body io.Reader, strip int) error {
 	if !isGz && !isZip {
 		return herr(422, "unsupported archive (use .zip or .tar.gz)")
 	}
-	return replaceContents(dest, "upload", func(stage string) error {
+	err = replaceContents(dest, "upload", replacedBy{name, n}, func(stage string) error {
 		if isGz {
 			return extractTar(tmp.Name(), stage, strip, false)
 		}
 		return extractZip(tmp.Name(), stage, strip)
 	})
+	if err == nil {
+		log.Printf("upload %q (%d bytes) into /%s", name, n, rel)
+	}
+	return err
+}
+
+// cleanName reduces a client-supplied file name to a short printable base name.
+func cleanName(s string) string {
+	s = filepath.Base(strings.ReplaceAll(s, "\\", "/"))
+	s = strings.Map(func(r rune) rune {
+		if r < 32 || r == 127 {
+			return -1
+		}
+		return r
+	}, s)
+	if r := []rune(s); len(r) > 200 {
+		s = string(r[:200])
+	}
+	if s == "." || s == "/" {
+		return ""
+	}
+	return s
 }

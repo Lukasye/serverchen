@@ -230,7 +230,8 @@ func adminRoute(w http.ResponseWriter, r *http.Request) error {
 		if q.Get("strip") == "1" {
 			strip = 1
 		}
-		if err := extractArchive(rel, r.Body, strip); err != nil {
+		declared, _ := strconv.ParseInt(q.Get("size"), 10, 64)
+		if err := extractArchive(rel, r.Body, strip, q.Get("name"), declared); err != nil {
 			return err
 		}
 		return ok()

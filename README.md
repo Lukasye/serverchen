@@ -114,7 +114,8 @@ docker compose -f compose.local.yaml up -d --build
    complete extraction swaps out the old content. A failed upload leaves the old site untouched. Uploading to the root
    replaces the whole site, so upload to a subfolder to leave the rest alone.
 4. Before the swap the whole site is saved as a version (see **Settings** above), unless versions are off.
-5. The swap itself only renames folders, so the site is empty for milliseconds; the old content is deleted afterwards.
+5. **Sizes are checked.** The admin page sends the archive's name and size; if the bytes that arrive differ, nothing is unpacked. While unpacking, every file's size must match what the archive declares (a damaged or cut archive fails with 422), and the total is capped by `MAX_EXTRACT_MB`. Each upload is logged (`upload "name" (bytes) into /path`) and its name is shown in the Settings version list.
+6. The swap itself only renames folders, so the site is empty for milliseconds; the old content is deleted afterwards.
    Unpacked files get the time of unpacking, not the archive's dates, so browsers always refetch changed pages.
 
 The admin page uploads archives only. To write a single file, use `PUT /api/file` or edit `./site` on the host.
@@ -155,13 +156,13 @@ Authenticate with the login session cookie, or `Authorization: Bearer <password>
 | PUT | `/api/file?path=` | Write the request body to `path` (creates folders, overwrites atomically) |
 | DELETE | `/api/file?path=` | Delete a file or folder (recursive). The root is refused |
 | POST | `/api/mkdir?path=` | Create a folder |
-| POST | `/api/extract?path=[&strip=1]` | Body is a `.zip` or `.tar.gz`; replaces the folder `path` with its content (old site saved as a version first). `strip=1` drops the top-level folder |
+| POST | `/api/extract?path=[&strip=1][&name=][&size=]` | Body is a `.zip` or `.tar.gz`; replaces the folder `path` with its content (old site saved as a version first). `strip=1` drops the top-level folder. `name` is the archive's file name, noted with the version. `size` is its byte size: if the bytes received differ, the upload is refused with 400 (the admin page always sends both) |
 | GET | `/api/zip?path=[&id=]` | Download a folder as `.zip`. `id` (any unique string) enables progress polling |
 | GET | `/api/zip-progress?id=` | `{done, total}` source bytes of a running zip download |
 | GET | `/api/stats` | Page views and 2xx/3xx/4xx/5xx responses per hour for the last 7 days |
 | GET | `/api/settings` | `{throttle: {enabled, perMinute}, keepVersions, versionsAvailable, ...}` |
 | PUT | `/api/settings` | JSON with any of `throttle.enabled`, `throttle.perMinute` (1-100000), `keepVersions` (0-100); returns the new settings. Lowering `keepVersions` deletes the oldest versions |
-| GET | `/api/versions` | `{versions: [{id, time, reason, size}]}`, newest first (`reason`: `upload` or `restore`, what replaced the site right after). Files are `VERSIONS_DIR/<id>.tgz` |
+| GET | `/api/versions` | `{versions: [{id, time, reason, file, archiveSize, siteBytes, files, size}]}`, newest first. `reason` is what replaced the site (`upload` or `restore`), `file` the uploaded archive's name (or the restored version's id), `archiveSize` its bytes, `siteBytes` and `files` the saved site's uncompressed size and file count, `size` the stored `.tgz`. Files are `VERSIONS_DIR/<id>.tgz` with notes in `<id>.json` |
 | POST | `/api/versions/restore?id=` | Replace the whole site with that version; the current site is saved as a new version first |
 
 ```sh

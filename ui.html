@@ -355,9 +355,11 @@ function loadSettings() {
       var a = document.createElement('td');
       a.textContent = when(v.time); a.title = new Date(v.time).toISOString();
       var b = document.createElement('td');
-      b.className = 'muted'; b.textContent = v.reason === 'restore' ? 'before a restore' : 'before an upload';
+      b.className = 'muted';
+      b.textContent = (v.reason === 'restore' ? 'before restoring ' : 'before uploading ') + (v.file || (v.reason === 'restore' ? 'a version' : 'an archive'));
+      if (v.reason === 'upload' && v.archiveSize) b.textContent += ' (' + fmt(v.archiveSize) + ')';
       var c = document.createElement('td');
-      c.className = 'num'; c.textContent = fmt(v.size);
+      c.className = 'num'; c.textContent = v.siteBytes ? fmt(v.siteBytes) + ', ' + v.files + ' files' : fmt(v.size); c.title = 'Stored compressed: ' + fmt(v.size);
       var d = document.createElement('td');
       d.className = 'num';
       var btn = document.createElement('button');
@@ -412,7 +414,7 @@ $('mkdir').onclick = function () {
 $('archive').onchange = function () {
   var f = $('archive').files[0];
   $('archive').value = '';
-  if (f) run(function () { return api('POST', '/api/extract?path=' + q(cwd) + ($('strip').checked ? '&strip=1' : ''), f, 'application/octet-stream'); }, 'Extracted ' + f.name);
+  if (f) run(function () { return api('POST', '/api/extract?path=' + q(cwd) + ($('strip').checked ? '&strip=1' : '') + '&name=' + q(f.name) + '&size=' + f.size, f, 'application/octet-stream'); }, 'Extracted ' + f.name);
 };
 
 start().catch(function () { setLoggedIn(false); });
