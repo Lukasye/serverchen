@@ -97,7 +97,7 @@ Needs Go 1.26+. No third-party modules.
 set -a; . ./.env; set +a
 go build -o serverchen . && ./serverchen
 go test ./...
-(cd e2e && go test ./...)   # admin page in a headless browser; needs Chrome
+(cd e2e && go test -count=1 ./...)   # admin page in a headless browser; needs Chrome
 ```
 
 Or build and run your checkout in Docker: `docker compose -f compose.local.yaml up -d --build`

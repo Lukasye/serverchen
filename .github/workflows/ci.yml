@@ -35,7 +35,7 @@ jobs:
         run: |
           sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
           go vet ./...
-          go test ./...
+          go test -count=1 ./...   # never cached: Go does not see that these tests depend on the server's code
 
   image:
     needs: test
