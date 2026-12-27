@@ -1,0 +1,22 @@
+name: pr-title
+
+# The title of a squash-merged pull request becomes the commit message, which decides the next version.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  title:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Title follows Conventional Commits
+        env:
+          TITLE: ${{ github.event.pull_request.title }}   # untrusted: only ever used as a variable
+        run: |
+          types='feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert'
+          if [[ ! "$TITLE" =~ ^($types)(\([a-zA-Z0-9_./-]+\))?!?:\ [^\ ] ]]; then
+            echo "::error::The title must look like 'fix: correct the upload limit' or 'feat(ui): add dark mode'. Types: ${types//|/, }. Add ! before the colon for a breaking change."
+            exit 1
+          fi
