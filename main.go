@@ -11,6 +11,9 @@ import (
 	"syscall"
 )
 
+// examplePassword is the placeholder in .env.example. It is public, so it must never work.
+const examplePassword = "change-me-min-8-chars"
+
 func fatal(msg string) {
 	fmt.Fprintln(os.Stderr, msg)
 	os.Exit(1)
@@ -22,6 +25,9 @@ func main() {
 	}
 	if len(cfg.password) < 8 {
 		fatal("ADMIN_PASSWORD must be set (min 8 chars). See .env.example")
+	}
+	if cfg.password == examplePassword {
+		fatal("ADMIN_PASSWORD is still the example value from .env.example. Choose your own")
 	}
 	if cfg.sitePort == cfg.adminPort {
 		fatal("SITE_PORT and ADMIN_PORT must differ")

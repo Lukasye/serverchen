@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -471,6 +471,15 @@ describe('versions', () => {
     await upload({ 'v.txt': 'five' });
     expect(await versions()).toHaveLength(0);
     expect(site('v.txt')).toBe('five');
+  });
+});
+
+describe('startup', () => {
+  it('refuses the public example password', () => {
+    const example = readFileSync(path.resolve(import.meta.dirname, '../.env.example'), 'utf8').match(/^ADMIN_PASSWORD=(.*)$/m)![1];
+    const r = spawnSync(BIN, [], { env: { ...childEnv, ADMIN_PASSWORD: example }, encoding: 'utf8', timeout: 5000 });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('example value');
   });
 });
 

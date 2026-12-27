@@ -1,6 +1,7 @@
 {
   "name": "serverchen-tests",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Black-box acceptance tests: they run the compiled serverchen binary and talk HTTP to it.",
   "scripts": { "test": "vitest run" },

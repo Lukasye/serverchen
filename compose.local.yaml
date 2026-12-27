@@ -10,6 +10,8 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
       SITE_PUBLIC_PORT: ${SITE_PORT_HOST:-8080}   # for the Preview tab
       SITE_PUBLIC_URL: ${SITE_PUBLIC_URL:-}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-}     # empty: 200
+      MAX_EXTRACT_MB: ${MAX_EXTRACT_MB:-}   # empty: 1024
       LOG_REQUESTS: ${LOG_REQUESTS:-}   # set to 1 to log each request
     ports:
       - "127.0.0.1:9090:9090"   # admin

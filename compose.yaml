@@ -9,6 +9,8 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
       SITE_PUBLIC_PORT: ${SITE_PORT_HOST:-8080}   # for the Preview tab
       SITE_PUBLIC_URL: ${SITE_PUBLIC_URL:-}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-}     # empty: 200
+      MAX_EXTRACT_MB: ${MAX_EXTRACT_MB:-}   # empty: 1024
       LOG_REQUESTS: ${LOG_REQUESTS:-}   # set to 1 to log each request (see `docker compose logs -f`)
     # Container ports are constants (site 8080, admin 9090, set in the image).
     # Change only the left side to move them on the host. Set the site's host port with SITE_PORT_HOST in .env.

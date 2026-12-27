@@ -2,12 +2,14 @@
 FROM --platform=$BUILDPLATFORM golang:1-alpine AS build
 WORKDIR /src
 COPY go.mod ./
-COPY *.go ui.html ./
+COPY *.go ui.html LICENSE ./
 ARG TARGETOS TARGETARCH TARGETVARIANT
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GOARM=${TARGETVARIANT#v} \
     go build -trimpath -ldflags="-s -w" -o /out/serverchen .
 # /data is world-writable so any PUID can write the data volume; /tmp holds uploads while they are unpacked.
 RUN mkdir -p /out/site /out/data /out/tmp && chmod 1777 /out/data /out/tmp && chown 65532:65532 /out/site
+# The binary contains the Go standard library, whose license requires its notice to ship along.
+RUN mkdir -p /out/licenses && cp LICENSE /out/licenses/serverchen.txt && cp "$(go env GOROOT)/LICENSE" /out/licenses/go.txt
 
 FROM scratch
 COPY --from=build /out/ /
