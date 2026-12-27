@@ -14,9 +14,9 @@ go test ./... && (cd e2e && go test ./...)
 
 - `gofmt -l .` prints nothing, `go vet ./...` and the tests pass.
 - New behavior has a test: next to the code (`*_test.go`), or in `e2e/` for the admin page.
-- Commit messages follow [Conventional Commits](https://www.conventionalcommits.org), because they decide the next version:
+- The pull request title follows [Conventional Commits](https://www.conventionalcommits.org), because it decides the next version:
   `fix: ...` makes a patch release, `feat: ...` a minor one, `feat!: ...` a major one. Others (`docs:`, `chore:`,
-  `test:`, `ci:`) make no release.
+  `test:`, `ci:`) make no release. CI checks the title, and it becomes the commit message on a squash merge.
 - `README.md` and `docs/api.md` match any change to configuration, the API or the UI.
 
 ## Scope
