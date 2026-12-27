@@ -91,12 +91,13 @@ Versions are saved only before archive uploads and restores, so they don't repla
 
 ## Development
 
-Needs Go 1.26+ and, for the tests, Node 22. No third-party Go modules.
+Needs Go 1.26+. No third-party modules.
 
 ```sh
 set -a; . ./.env; set +a
 go build -o serverchen . && ./serverchen
-(cd test && npm ci && npm test)   # tests the built binary
+go test ./...
+(cd e2e && go test ./...)   # admin page in a headless browser; needs Chrome
 ```
 
 Or build and run your checkout in Docker: `docker compose -f compose.local.yaml up -d --build`

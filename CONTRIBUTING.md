@@ -4,21 +4,25 @@ Bug reports and pull requests are welcome. For a larger change, open an issue fi
 
 ## Setup
 
-Needs Go 1.26 or newer, and Node 22 for the tests. See **Development** in the README.
+Needs Go 1.26 or newer, and Chrome for the browser tests. See **Development** in the README.
 
 ```sh
-go build -o serverchen . && (cd test && npm ci && npm test)
+go test ./... && (cd e2e && go test ./...)
 ```
 
 ## Before opening a pull request
 
 - `gofmt -l .` prints nothing, `go vet ./...` and the tests pass.
-- New behavior has a test in `test/app.test.ts`.
+- New behavior has a test: next to the code (`*_test.go`), or in `e2e/` for the admin page.
+- Commit messages follow [Conventional Commits](https://www.conventionalcommits.org), because they decide the next version:
+  `fix: ...` makes a patch release, `feat: ...` a minor one, `feat!: ...` a major one. Others (`docs:`, `chore:`,
+  `test:`, `ci:`) make no release.
 - `README.md` and `docs/api.md` match any change to configuration, the API or the UI.
 
 ## Scope
 
-serverchen stays small: one process, no database, no UI build step, no third-party Go modules.
+serverchen stays small: one process, no database, no UI build step, no third-party Go modules. `e2e/` is a separate
+module, so its browser library never reaches the server.
 
 ## License
 
@@ -26,7 +30,8 @@ Contributions are licensed under the project's [MIT license](LICENSE).
 
 ## Maintainer notes
 
-CI publishes the image on pushes to `main` and on `v*` tags. Release: `git tag v1.0.0 && git push origin v1.0.0`.
+Releases are automatic. On a push to `main`, CI publishes the image as `latest`. If the commits since the last tag call
+for a new version, it also publishes `1.2.3` and `1.2` image tags and creates the git tag and GitHub release. Don't tag by hand.
 
 The first push creates the package as **private**. Either make it public (GitHub → Packages →
 serverchen → Package settings → Change visibility) or log the server in once:

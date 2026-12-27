@@ -1,0 +1,246 @@
+// Package e2e drives the admin page in a real, headless Chrome. It is a separate module so that
+// serverchen itself keeps having no dependencies.
+package e2e
+
+import (
+	"archive/zip"
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/chromedp/cdproto/page"
+	"github.com/chromedp/chromedp"
+)
+
+const password = "correct-horse"
+
+var binary string
+
+func TestMain(m *testing.M) { os.Exit(run(m)) }
+
+func run(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "sce2e-")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(dir)
+	binary = filepath.Join(dir, "serverchen")
+	build := exec.Command("go", "build", "-o", binary, ".")
+	build.Dir = ".."
+	if out, err := build.CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "build failed: %v\n%s", err, out)
+		return 1
+	}
+	return m.Run()
+}
+
+// ui is a browser tab showing the admin page of a fresh server.
+type ui struct {
+	t          *testing.T
+	ctx        context.Context
+	site       string // content folder
+	admin, pub string // base URLs
+	promptText string // typed into the next prompt(); dialogs are always accepted
+}
+
+func freePort(t *testing.T) int {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+func open(t *testing.T) *ui {
+	t.Helper()
+	adminPort, sitePort := freePort(t), freePort(t)
+	root := t.TempDir()
+	u := &ui{t: t, site: filepath.Join(root, "site"),
+		admin: fmt.Sprintf("http://127.0.0.1:%d", adminPort), pub: fmt.Sprintf("http://127.0.0.1:%d", sitePort)}
+
+	srv := exec.Command(binary)
+	srv.Env = []string{"ADMIN_PASSWORD=" + password, "TMPDIR=" + root, "SITE_DIR=" + u.site, "SITE_HOST=127.0.0.1",
+		fmt.Sprintf("ADMIN_PORT=%d", adminPort), fmt.Sprintf("SITE_PORT=%d", sitePort), "VERSIONS_DIR=" + filepath.Join(root, "versions")}
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { srv.Process.Signal(os.Interrupt); srv.Wait() })
+	for i := 0; ; i++ {
+		c, err := net.Dial("tcp", strings.TrimPrefix(u.admin, "http://"))
+		if err == nil {
+			c.Close()
+			break
+		}
+		if i > 200 {
+			t.Fatal("server did not start")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	ctx, cancel := chromedp.NewContext(context.Background())
+	t.Cleanup(cancel)
+	if err := chromedp.Do(ctx); err != nil { // starts Chrome; it lives as long as the context of this call
+		t.Fatalf("cannot start Chrome: %v", err)
+	}
+	u.ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
+	t.Cleanup(cancel)
+	dialogs := chromedp.Events(u.ctx, page.JavascriptDialogOpening)
+	go func() {
+		for _, err := range dialogs {
+			if err != nil {
+				return
+			}
+			chromedp.Call(u.ctx, page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{Accept: true, PromptText: u.promptText})
+		}
+	}()
+	u.do(chromedp.Navigate(u.admin), chromedp.WaitVisible(chromedp.CSS("#password")))
+	return u
+}
+
+func openLoggedIn(t *testing.T) *ui {
+	t.Helper()
+	u := open(t)
+	u.login(password)
+	u.do(chromedp.WaitVisible(chromedp.CSS("#paneFiles")))
+	return u
+}
+
+func (u *ui) do(actions ...chromedp.Action[chromedp.Void]) {
+	u.t.Helper()
+	if err := chromedp.Do(u.ctx, actions...); err != nil {
+		u.t.Fatal(err)
+	}
+}
+
+func (u *ui) click(sel string) {
+	u.t.Helper()
+	u.do(chromedp.Click(chromedp.CSS(sel), chromedp.NodeVisible))
+}
+
+// clickText clicks the button or link with exactly this text.
+func (u *ui) clickText(text string) {
+	u.t.Helper()
+	u.do(chromedp.Click(fmt.Sprintf(`//*[self::button or self::a][normalize-space()=%q]`, text), chromedp.NodeVisible))
+}
+
+func (u *ui) login(pw string) {
+	u.t.Helper()
+	u.do(chromedp.SetValue(chromedp.CSS("#password"), pw), chromedp.Click(chromedp.CSS("#loginForm button")))
+}
+
+// wait polls until the JavaScript expression is true.
+func (u *ui) wait(what, js string) {
+	u.t.Helper()
+	_, err := chromedp.Run(u.ctx, chromedp.Poll[bool](js, chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(5*time.Second)))
+	if err != nil {
+		state, _ := chromedp.Run(u.ctx, chromedp.Evaluate[string](`document.body.innerText`))
+		u.t.Fatalf("waiting for %s: %v\npage:\n%s", what, err, state)
+	}
+}
+
+func (u *ui) waitText(sel, text string) {
+	u.t.Helper()
+	u.wait(fmt.Sprintf("%q in %s", text, sel), fmt.Sprintf(`document.querySelector(%q).textContent.includes(%q)`, sel, text))
+}
+
+// upload picks a zip with one file, index.html, in the Files tab.
+func (u *ui) upload(name, index string) {
+	u.t.Helper()
+	p := filepath.Join(u.t.TempDir(), name)
+	f, err := os.Create(p)
+	if err != nil {
+		u.t.Fatal(err)
+	}
+	w := zip.NewWriter(f)
+	e, _ := w.Create("site/index.html") // wrapped in a folder: "strip" is ticked by default
+	e.Write([]byte(index))
+	if err := w.Close(); err != nil {
+		u.t.Fatal(err)
+	}
+	f.Close()
+	u.do(chromedp.SetUploadFiles(chromedp.CSS("#archive"), []string{p}))
+	u.waitText("#msg", "Extracted "+name)
+}
+
+func (u *ui) wantIndex(want string) {
+	u.t.Helper()
+	if b, err := os.ReadFile(filepath.Join(u.site, "index.html")); err != nil || string(b) != want {
+		u.t.Errorf("index.html = %q, %v; want %q", b, err, want)
+	}
+}
+
+func TestLoginAndLogout(t *testing.T) {
+	u := open(t)
+	u.login("wrong")
+	u.waitText("#msg", "wrong password")
+	u.login(password)
+	u.do(chromedp.WaitVisible(chromedp.CSS("#app")))
+	u.do(chromedp.Reload(), chromedp.WaitVisible(chromedp.CSS("#app"))) // the session survives a reload
+	u.click("#logout")
+	u.do(chromedp.WaitVisible(chromedp.CSS("#loginForm")))
+	u.do(chromedp.Reload(), chromedp.WaitVisible(chromedp.CSS("#loginForm")))
+}
+
+func TestFilesTab(t *testing.T) {
+	u := openLoggedIn(t)
+	u.waitText("#list", "(empty)")
+	u.promptText = "photos"
+	u.click("#mkdir")
+	u.waitText("#list", "photos/")
+	u.clickText("photos/")
+	u.waitText("#cwd", "/photos")
+	u.upload("album.zip", "album")
+	u.waitText("#list", "index.html")
+	u.click("#up")
+	u.waitText("#list", "photos/")
+	u.clickText("Delete")
+	u.waitText("#list", "(empty)")
+	if _, err := os.Stat(filepath.Join(u.site, "photos")); !os.IsNotExist(err) {
+		t.Errorf("photos still exists: %v", err)
+	}
+}
+
+func TestUploadPreviewRestore(t *testing.T) {
+	u := openLoggedIn(t)
+	u.upload("one.zip", "<h1>one</h1>")
+	u.wantIndex("<h1>one</h1>")
+
+	u.click("#tabPreview")
+	u.wait("the preview address", fmt.Sprintf(`document.querySelector('#frame').src === %q`, u.pub+"/"))
+	// Clicking the tab again reloads the numbers.
+	u.wait("the preview to count as a visit", `(document.querySelector('#tabStatus').click(), /Page views: [1-9]/.test(document.querySelector('#totals').textContent))`)
+
+	u.click("#tabFiles")
+	u.upload("two.zip", "<h1>two</h1>")
+	u.wantIndex("<h1>two</h1>")
+	u.click("#tabSettings")
+	u.waitText("#verList", "before uploading two.zip")
+	u.clickText("Restore")
+	u.waitText("#msg", "Restored")
+	u.wantIndex("<h1>one</h1>")
+	u.waitText("#verList", "before restoring")
+}
+
+func TestSettingsTab(t *testing.T) {
+	u := openLoggedIn(t)
+	u.click("#tabSettings")
+	u.wait("the settings to load", `document.querySelector('#thrMax').value === '120'`)
+	u.click("#thrOn")
+	u.do(chromedp.SetValue(chromedp.CSS("#thrMax"), "42"))
+	u.click("#thrSave")
+	u.waitText("#msg", "Throttling saved")
+	u.do(chromedp.SetValue(chromedp.CSS("#keepN"), "999"))
+	u.click("#keepSave")
+	u.waitText("#msg", "versions to keep must be a whole number from 0 to 100")
+
+	u.do(chromedp.Reload(), chromedp.WaitVisible(chromedp.CSS("#app")))
+	u.click("#tabSettings")
+	u.wait("the saved settings", `document.querySelector('#thrOn').checked && document.querySelector('#thrMax').value === '42' && document.querySelector('#keepN').value === '5'`)
+}

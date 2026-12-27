@@ -2,7 +2,7 @@
 .env
 data
 site
-node_modules
-test
+e2e
+*_test.go
 *.md
 serverchen
