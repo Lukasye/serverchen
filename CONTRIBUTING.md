@@ -7,7 +7,7 @@ Bug reports and pull requests are welcome. For a larger change, open an issue fi
 Needs Go 1.26 or newer, and Chrome for the browser tests. See **Development** in the README.
 
 ```sh
-go test ./... && (cd e2e && go test ./...)
+go test ./... && (cd e2e && go test -count=1 ./...)
 ```
 
 ## Before opening a pull request
