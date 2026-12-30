@@ -112,6 +112,19 @@ func TestChangeOwnPassword(t *testing.T) {
 	wantStatus(t, s.login(testPassword), 200)
 }
 
+// The documented way back in must also work when someone removed admin, and must leave the others alone.
+func TestResetAdminRecreatesUser(t *testing.T) {
+	s := newServer(t)
+	admin := s.session(firstUser, testPassword)
+	bob := addBob(s, admin)
+	wantStatus(t, s.do("DELETE", s.admin+"/api/users?name=admin", "", bob), 200)
+	s.stop()
+	s.env = append(s.env, "RESET_ADMIN=1")
+	s.start()
+	wantStatus(t, s.login(testPassword), 200)
+	wantStatus(t, s.loginAs("bob", bobsPassword), 200)
+}
+
 func TestTokens(t *testing.T) {
 	s := newServer(t)
 	admin := s.session(firstUser, testPassword)

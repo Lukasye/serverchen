@@ -41,9 +41,18 @@ All users have the same rights, including adding and removing users.
 
 Scripts use an API token, which you create in the same tab. A token cannot manage users, passwords or tokens.
 
-`ADMIN_PASSWORD` only creates the user `admin` at the first start. Changing it later has no effect. If nobody can log in
-anymore, set `RESET_ADMIN=1` in `.env` and run `docker compose up -d`: `admin` gets the password from `ADMIN_PASSWORD`
-again. Then remove `RESET_ADMIN` and run it once more.
+`ADMIN_PASSWORD` only creates the user `admin` at the first start. Changing it later has no effect.
+
+### Lost access
+
+There are no recovery codes or emails. Access comes back in one of two ways:
+
+- **Someone else can still log in:** they choose *Reset password* next to your name and send you the new generated
+  password. Your API tokens keep working. Removing and adding you again also works, but deletes your tokens.
+- **Nobody can log in:** whoever runs the server resets `admin`.
+  1. Set `ADMIN_PASSWORD` to a new password and `RESET_ADMIN=1` in `.env`, then run `docker compose up -d`.
+  2. Log in as `admin`. The user is created again if someone had removed it. Other users stay as they are.
+  3. Remove `RESET_ADMIN` from `.env` and run `docker compose up -d` again. Otherwise every start resets the password.
 
 **Upgrading from 1.x:** log in as `admin` with your old password. Scripts that sent the password as a Bearer token need
 an API token now.
@@ -104,6 +113,7 @@ Versions are saved only before archive uploads and restores, so they don't repla
 | Site shows 404 after an upload | Upload again with *strip top-level folder* ticked |
 | Uploads fail on Linux | Set `PUID` / `PGID` to the owner of `./site` |
 | Container exits at start | Set your own `ADMIN_PASSWORD`; the example value is refused. A damaged `users.json` also stops it. See `docker compose logs` |
+| Nobody can log in | See [Lost access](#lost-access) |
 | `429` in the admin page | Too many wrong passwords. Wait 60 seconds |
 | `429` on the site | Raise or turn off throttling in **Settings** |
 
