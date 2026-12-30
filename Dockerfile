@@ -1,8 +1,8 @@
 # Compile on the runner's native platform and cross-compile for the target: no emulation, fast.
 FROM --platform=$BUILDPLATFORM golang:1-alpine AS build
 WORKDIR /src
-COPY go.mod ./
-COPY *.go ui.html LICENSE ./
+COPY go.mod main.go LICENSE ./
+COPY internal ./internal
 ARG TARGETOS TARGETARCH TARGETVARIANT
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GOARM=${TARGETVARIANT#v} \
     go build -trimpath -ldflags="-s -w" -o /out/serverchen .

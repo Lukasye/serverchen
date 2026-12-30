@@ -3,6 +3,6 @@
 data
 site
 e2e
-*_test.go
+**/*_test.go
 *.md
 serverchen

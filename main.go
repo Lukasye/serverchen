@@ -2,61 +2,15 @@
 package main
 
 import (
-	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"os"
-	"os/signal"
-	"syscall"
+
+	"github.com/Lukasye/serverchen/internal/server"
 )
 
-// examplePassword is the placeholder in .env.example. It is public, so it must never work.
-const examplePassword = "change-me-min-8-chars"
-
-func fatal(msg string) {
-	fmt.Fprintln(os.Stderr, msg)
-	os.Exit(1)
-}
-
 func main() {
-	if err := loadConfig(); err != nil {
-		fatal(err.Error())
+	if err := server.Run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
-	if cfg.sitePort == cfg.adminPort {
-		fatal("SITE_PORT and ADMIN_PORT must differ")
-	}
-	if err := loadUsers(); err != nil {
-		fatal(err.Error())
-	}
-	if err := os.MkdirAll(cfg.siteDir, 0o755); err != nil {
-		fatal(err.Error())
-	}
-	sweepTmp()
-	loadSettings()
-	loadStats()
-	startThrottleSweeper()
-
-	site, admin := siteServer(), adminServer()
-	errs := make(chan error, 2)
-	for _, s := range []*http.Server{site, admin} {
-		go func() { errs <- s.ListenAndServe() }()
-	}
-	fmt.Printf("site  http://%s:%d  (content: %s)\n", cfg.siteHost, cfg.sitePort, cfg.siteDir)
-	fmt.Printf("admin http://%s:%d\n", cfg.adminHost, cfg.adminPort)
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	select {
-	case <-ctx.Done():
-	case err := <-errs:
-		if !errors.Is(err, http.ErrServerClosed) {
-			fmt.Fprintln(os.Stderr, err)
-			saveStats()
-			os.Exit(1)
-		}
-	}
-	site.Close()
-	admin.Close()
-	saveStats()
 }
