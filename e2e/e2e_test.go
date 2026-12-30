@@ -11,6 +11,8 @@ import (
 	bin "encoding/binary"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,7 +64,7 @@ func freePort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
-func open(t *testing.T) *ui {
+func open(t *testing.T, env ...string) *ui {
 	t.Helper()
 	adminPort, sitePort := freePort(t), freePort(t)
 	root := t.TempDir()
@@ -73,6 +75,7 @@ func open(t *testing.T) *ui {
 	srv.Env = []string{"ADMIN_PASSWORD=" + password, "TMPDIR=" + root, "SITE_DIR=" + u.site, "SITE_HOST=127.0.0.1",
 		fmt.Sprintf("ADMIN_PORT=%d", adminPort), fmt.Sprintf("SITE_PORT=%d", sitePort), "VERSIONS_DIR=" + filepath.Join(root, "versions"),
 		"AI_DIR=" + filepath.Join(root, "ai")}
+	srv.Env = append(srv.Env, env...)
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -109,9 +112,9 @@ func open(t *testing.T) *ui {
 	return u
 }
 
-func openLoggedIn(t *testing.T) *ui {
+func openLoggedIn(t *testing.T, env ...string) *ui {
 	t.Helper()
-	u := open(t)
+	u := open(t, env...)
 	u.login(password)
 	u.do(chromedp.WaitVisible(chromedp.CSS("#paneFiles")))
 	return u
@@ -157,7 +160,7 @@ func (u *ui) wait(what, js string) {
 
 func (u *ui) waitText(sel, text string) {
 	u.t.Helper()
-	u.wait(fmt.Sprintf("%q in %s", text, sel), fmt.Sprintf(`document.querySelector(%q).textContent.includes(%q)`, sel, text))
+	u.wait(fmt.Sprintf("%q in %s", text, sel), fmt.Sprintf(`!!document.querySelector(%q)?.textContent.includes(%q)`, sel, text))
 }
 
 // upload picks a zip with one file, index.html, in the Files tab.
@@ -431,4 +434,55 @@ func TestAiTab(t *testing.T) {
 	u.click("#aiReset")
 	u.waitText("#msg", "All pending changes dropped")
 	u.wantIndex("<h1>two</h1>\n")
+}
+
+func TestAiChat(t *testing.T) {
+	// A stand-in for Claude: it writes a file, then says so.
+	step := 0
+	claude := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		event := func(s string) { fmt.Fprintf(w, "data: %s\n\n", s) }
+		if step++; step == 1 {
+			event(`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"c1","name":"write_file","input":{}}}`)
+			event(`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"index.html\",\"content\":\"<h1>from the AI</h1>\"}"}}`)
+			event(`{"type":"message_delta","delta":{"stop_reason":"tool_use"}}`)
+		} else {
+			event(`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`)
+			event(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"I made a "}}`)
+			event(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"<b>page</b>."}}`)
+			event(`{"type":"message_delta","delta":{"stop_reason":"end_turn"}}`)
+		}
+		event(`{"type":"message_stop"}`)
+	}))
+	defer claude.Close()
+	u := openLoggedIn(t, "ANTHROPIC_BASE_URL="+claude.URL)
+	u.click("#tabAi")
+	u.waitText("#chatState", "Add a Claude API key in Settings")
+	u.click("#tabSettings")
+	u.waitText("#aiKeyState", "no API key")
+	u.do(chromedp.SetValue(chromedp.CSS("#aiKey"), "sk-test"))
+	u.click("#aiForm .solid")
+	u.waitText("#aiKeyState", "API key saved")
+	u.wait("the key to be gone from the page", `document.querySelector('#aiKey').value === ''`)
+
+	u.click("#tabAi")
+	u.wait("the chat to be ready", `!document.querySelector('#chatSend').disabled`)
+	u.do(chromedp.SetValue(chromedp.CSS("#chatText"), "Make a page"))
+	u.click("#chatSend")
+	u.waitText("#chatLines .ai", "I made a <b>page</b>.")
+	u.waitText("#chatLines .tool", "Write index.html")
+	u.waitText("#aiList", "+ <h1>from the AI</h1>")
+	u.waitText("#chatState", "tokens")
+	if dir := os.Getenv("SHOTS"); dir != "" {
+		u.shot(filepath.Join(dir, "chat.png"))
+	}
+	u.wait("Accept to be on", `!document.querySelector('#aiAccept').disabled`)
+	u.click("#aiAccept")
+	u.waitText("#msg", "The changes are live")
+	u.wantIndex("<h1>from the AI</h1>")
+
+	u.do(chromedp.Reload(), chromedp.WaitVisible(chromedp.CSS("#app")))
+	u.click("#tabAi")
+	u.waitText("#chatLines", "Make a page") // the chat survives a reload
+	u.click("#chatNew")
+	u.wait("an empty chat", `!document.querySelector('#chatLines').firstChild`)
 }

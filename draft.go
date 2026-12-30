@@ -186,6 +186,46 @@ func readText(abs string) ([]byte, error) {
 	return b, nil
 }
 
+type draftFile struct {
+	path string
+	size int64
+}
+
+// draftList lists all files as they would be after accepting the draft.
+func draftList() ([]draftFile, error) {
+	draftMu.Lock()
+	defer draftMu.Unlock()
+	changes, _, err := loadDraft()
+	if err != nil {
+		return nil, err
+	}
+	var out []draftFile
+	err = exclusive(func() error {
+		items, _, _, err := zipPlan("")
+		for _, it := range items {
+			if _, changed := changes[it.name]; !changed {
+				out = append(out, draftFile{it.name, it.info.Size()})
+			}
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	for p, c := range changes {
+		if c.Blob == "" {
+			continue
+		}
+		info, err := os.Stat(blobFile(c.Blob))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, draftFile{p, info.Size()})
+	}
+	slices.SortFunc(out, func(a, b draftFile) int { return strings.Compare(a.path, b.path) })
+	return out, nil
+}
+
 // draftWrite puts a new or changed text file into the draft.
 func draftWrite(rel string, content []byte, user string) error {
 	if len(content) > maxDraftFile {
@@ -206,12 +246,62 @@ func draftWrite(rel string, content []byte, user string) error {
 				return err
 			}
 		}
-		c.Blob = sha(content)
-		if err := os.MkdirAll(filepath.Join(cfg.aiDir, "blobs"), 0o700); err != nil {
+		return c.set(content)
+	})
+}
+
+// set stores the new content of a changed file.
+func (c *change) set(content []byte) error {
+	c.Blob = sha(content)
+	if err := os.MkdirAll(filepath.Join(cfg.aiDir, "blobs"), 0o700); err != nil {
+		return err
+	}
+	return writeFileAtomic(blobFile(c.Blob), content, 0o600)
+}
+
+// draftReplace replaces the only occurrence of a text in a file.
+func draftReplace(rel, from, to, user string) error {
+	if from == "" {
+		return herr(400, "old_text is empty")
+	}
+	return changeDraft(rel, user, func(rel, abs string, c *change, changes map[string]change) error {
+		var b []byte
+		var err error
+		if _, changed := changes[rel]; !changed {
+			b, err = readText(abs)
+		} else if c.Blob == "" {
+			err = herr(404, "file not found")
+		} else {
+			b, err = os.ReadFile(blobFile(c.Blob))
+		}
+		if err != nil {
 			return err
 		}
-		return writeFileAtomic(blobFile(c.Blob), content, 0o600)
+		text := string(b)
+		if !strings.Contains(text, from) && strings.Contains(text, "\r\n") {
+			// A file with Windows line breaks: the AI usually writes plain ones.
+			from, to = windowsLines(from), windowsLines(to)
+		}
+		switch strings.Count(text, from) {
+		case 0:
+			return herr(409, "old_text is not in the file, read it again")
+		case 1:
+		default:
+			return herr(409, "old_text occurs more than once, include more of the text around it")
+		}
+		text = strings.Replace(text, from, to, 1)
+		if len(text) > maxDraftFile {
+			return herr(413, "file too large for AI editing")
+		}
+		if !isText([]byte(text)) {
+			return herr(422, "not a text file")
+		}
+		return c.set([]byte(text))
 	})
+}
+
+func windowsLines(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\n", "\r\n")
 }
 
 // draftDelete marks a file as deleted in the draft.
@@ -557,10 +647,17 @@ func draftRoute(w http.ResponseWriter, r *http.Request, who *identity) (handled 
 		err = draftDelete(q.Get("path"), who.name)
 
 	case "POST /api/ai/reset":
-		if q.Has("path") {
-			err = discardChange(q.Get("path"))
+		if aiBusy() {
+			return true, errAIBusy
+		}
+		note := "The user dropped all pending changes, so the files are as on the live site again."
+		if p := q.Get("path"); q.Has("path") {
+			err, note = discardChange(p), "The user dropped the pending change to "+p+"."
 		} else {
 			err = resetDraft()
+		}
+		if err == nil {
+			noteForAI(note)
 		}
 
 	case "POST /api/ai/accept":
@@ -568,10 +665,15 @@ func draftRoute(w http.ResponseWriter, r *http.Request, who *identity) (handled 
 		if who.session == "" {
 			return true, herr(403, "changes can be accepted only after logging in, not with a token")
 		}
-		err = acceptDraft(q.Get("rev"), who.name)
+		if aiBusy() {
+			return true, errAIBusy
+		}
+		if err = acceptDraft(q.Get("rev"), who.name); err == nil {
+			noteForAI("The user accepted the pending changes, they are live now.")
+		}
 
 	default:
-		return true, herr(404, "not found")
+		return true, chatRoute(w, r, who)
 	}
 	if err == nil {
 		sendJSON(w, 200, map[string]bool{"ok": true})

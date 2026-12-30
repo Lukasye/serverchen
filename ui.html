@@ -72,6 +72,12 @@
   .diff div { padding: 0 .4rem 0 1.4rem; text-indent: -1rem; }
   .diff .add { background: #e3f6e5; }
   .diff .del { background: #fbe4e4; }
+  .chat { max-height: 50vh; overflow-y: auto; }
+  .chat div { margin: .6rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .chat .user { padding: .5rem .8rem; background: var(--soft); border-radius: 8px; }
+  .chat .tool { margin: .2rem 0; color: var(--mute); font-size: .85rem; }
+  .chat .error { font-weight: 600; }
+  textarea { flex: 1; min-width: 12rem; font: inherit; color: inherit; background: var(--paper); padding: .5rem .6rem; border: 1px solid var(--ink); border-radius: 6px; resize: vertical; }
   .chart { display: flex; align-items: flex-end; gap: 1px; height: 90px; margin: .6rem 0; border-bottom: 1px solid var(--ink); }
   .chart i { flex: 1; background: var(--ink); }
 </style>
@@ -124,6 +130,19 @@
     <div id="paneAi" hidden>
       <div class="card">
         <div class="bar">
+          <b class="grow">Chat</b>
+          <button id="chatNew">New chat</button>
+        </div>
+        <div id="chatLines" class="chat"></div>
+        <div id="chatState" class="muted" role="status"></div>
+        <form id="chatForm" class="bar">
+          <textarea id="chatText" rows="2" placeholder="What should change on the site?" aria-label="Message to the AI"></textarea>
+          <button type="submit" id="chatSend" class="solid">Send</button>
+          <button type="button" id="chatStop" hidden>Stop</button>
+        </form>
+      </div>
+      <div class="card">
+        <div class="bar">
           <b class="grow">Pending changes</b>
           <button id="aiReload">Reload</button>
           <button id="aiReset">Reset</button>
@@ -159,6 +178,17 @@
         </div>
         <div class="muted">The whole site is saved before each archive upload, each restore and each accepted AI change. Versions from AI changes are counted separately. Lowering the number deletes the oldest versions.</div>
         <table id="verList"></table>
+      </div>
+      <div class="card" id="aiSettings" hidden>
+        <div class="bar"><b>AI</b> <span id="aiKeyState" class="muted"></span></div>
+        <div class="muted">Everyone who logs in here uses the same Claude API key, and its account pays. The AI reads files of the site, which sends them to Anthropic.</div>
+        <form id="aiForm" class="bar">
+          <input id="aiKey" type="password" class="text" placeholder="Claude API key" aria-label="Claude API key" autocomplete="off">
+          <input id="aiModel" class="text" list="aiModels" aria-label="Claude model" autocomplete="off" spellcheck="false">
+          <datalist id="aiModels"><option value="claude-opus-5-6"><option value="claude-sonnet-5-6"><option value="claude-haiku-5-5"></datalist>
+          <button type="submit" class="solid">Save</button>
+          <button type="button" id="aiKeyRemove">Remove key</button>
+        </form>
       </div>
     </div>
     <div id="paneUsers" hidden>
@@ -416,9 +446,9 @@ function tab(name) {
   $('tabFiles').className = other ? '' : 'on';
   document.body.className = pv || ai ? 'wide' : '';
   if (pv) loadPreview();
-  if (se) loadSettings();
+  if (se) { loadSettings(); if (!$('tabAi').hidden) loadAiSettings().catch(fail); }
   if (us) loadUsers().catch(fail);
-  if (ai) loadAi().catch(fail);
+  if (ai) Promise.all([loadAi(), loadChat()]).catch(fail);
   clearInterval(statusTimer);
   if (st) { loadStats(); statusTimer = setInterval(loadStats, 30000); }
 }
@@ -528,7 +558,7 @@ function loadAi() {
     $('aiList').textContent = '';
     d.changes.forEach(function (c) { $('aiList').appendChild(aiChange(c, d.changes.length <= 10)); });
     if (!d.changes.length) $('aiList').textContent = 'No pending changes.';
-    $('aiAccept').disabled = !d.changes.length || d.changes.some(function (c) { return c.conflict; });
+    $('aiAccept').disabled = sending || !d.changes.length || d.changes.some(function (c) { return c.conflict; });
   });
 }
 function aiChange(c, open) {
@@ -595,6 +625,115 @@ $('aiAccept').onclick = function () {
   var undo = ai.canUndo ? 'The current site is saved as a version first.' : 'Version history is off, so this cannot be undone.';
   if (!confirm('Publish ' + n + (n === 1 ? ' change' : ' changes') + ' to the site? ' + undo)) return;
   aiAction(api('POST', '/api/ai/accept?rev=' + q(ai.rev)).then(function () { return go('').catch(function () {}); }), 'The changes are live');
+};
+
+function showAiSettings(s) {
+  $('aiSettings').hidden = false;
+  $('aiKey').value = '';
+  $('aiKey').placeholder = s.keySet ? 'New API key' : 'Claude API key';
+  $('aiKeyState').textContent = s.keySet ? 'API key saved' : 'no API key';
+  $('aiKeyRemove').hidden = !s.keySet;
+  $('aiModel').value = s.model;
+  $('aiModel').placeholder = s.defaultModel;
+}
+function loadAiSettings() { return api('GET', '/api/ai/settings').then(showAiSettings); }
+$('aiForm').onsubmit = function (ev) {
+  ev.preventDefault();
+  var body = { model: $('aiModel').value };
+  if ($('aiKey').value) body.key = $('aiKey').value;
+  api('PUT', '/api/ai/settings', body).then(function (s) { showAiSettings(s); show('AI settings saved'); }).catch(fail);
+};
+$('aiKeyRemove').onclick = function () {
+  if (confirm('Remove the API key? Nobody can chat with the AI until there is a new one.')) {
+    api('PUT', '/api/ai/settings', { key: '' }).then(function (s) { showAiSettings(s); show('API key removed'); }).catch(fail);
+  }
+};
+
+var sending = false; // this page waits for an answer of the AI
+var chatTimer = null;
+function chatBusy(on, text) {
+  $('chatSend').hidden = on;
+  $('chatStop').hidden = !on;
+  $('chatNew').disabled = on;
+  $('chatState').textContent = text;
+}
+function chatLine(l) {
+  var box = $('chatLines');
+  var last = box.lastElementChild;
+  var atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  if (l.kind === 'ai' && last && last.className === 'ai') last.textContent += l.text;
+  else {
+    var div = document.createElement('div');
+    div.className = l.kind;
+    div.textContent = l.user && l.user !== me.name ? l.user + ': ' + l.text : l.text;
+    box.appendChild(div);
+  }
+  if (atEnd || l.kind === 'user') box.scrollTop = box.scrollHeight;
+}
+function loadChat() {
+  clearTimeout(chatTimer);
+  if (sending) return Promise.resolve();
+  return Promise.all([api('GET', '/api/ai/chat'), api('GET', '/api/ai/settings')]).then(function (r) {
+    if (sending) return;
+    $('chatLines').textContent = '';
+    r[0].lines.forEach(chatLine);
+    $('chatLines').scrollTop = $('chatLines').scrollHeight;
+    $('chatSend').disabled = !r[1].keySet;
+    chatBusy(r[0].busy, r[0].busy ? 'The AI is working...' : r[1].keySet ? '' : 'Add a Claude API key in Settings to use the chat.');
+    // Someone else's message, or one from before a reload: look again until it is answered.
+    if (r[0].busy) chatTimer = setTimeout(function () { if (!$('paneAi').hidden) Promise.all([loadChat(), loadAi()]).catch(fail); }, 3000);
+  });
+}
+function sendChat(text) {
+  sending = true;
+  show('');
+  chatLine({ kind: 'user', text: text });
+  chatBusy(true, 'The AI is working...');
+  $('aiAccept').disabled = true;
+  var summary = '';
+  function event(l) {
+    if (l.kind === 'done') { summary = l.text; return; }
+    chatLine(l);
+    if (l.kind === 'tool' && !/^(Read|List)/.test(l.text)) loadAi().catch(function () {});
+  }
+  return fetch('/api/ai/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: text }) }).then(function (r) {
+    if (r.status === 401) view('loginForm');
+    if (!r.ok) return r.json().then(function (d) { $('chatText').value = text; throw new Error(d.error); });
+    var reader = r.body.getReader();
+    var decoder = new TextDecoder();
+    var buf = '';
+    function read() {
+      return reader.read().then(function (x) {
+        if (x.done) return;
+        buf += decoder.decode(x.value, { stream: true });
+        var parts = buf.split('\n\n');
+        buf = parts.pop();
+        parts.forEach(function (p) { if (p.indexOf('data: ') === 0) event(JSON.parse(p.slice(6))); });
+        return read();
+      });
+    }
+    return read();
+  }).catch(function (e) { chatLine({ kind: 'error', text: e.message }); }).then(function () {
+    sending = false;
+    chatBusy(false, summary);
+    return loadAi();
+  }).catch(fail);
+}
+$('chatForm').onsubmit = function (ev) {
+  ev.preventDefault();
+  var text = $('chatText').value.trim();
+  if (!text || sending || $('chatSend').disabled || $('chatSend').hidden) return;
+  $('chatText').value = '';
+  sendChat(text);
+};
+$('chatText').onkeydown = function (ev) {
+  // Enter also confirms a word in input methods for Chinese, Japanese and so on.
+  if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); $('chatForm').requestSubmit(); }
+};
+$('chatStop').onclick = function () { api('POST', '/api/ai/chat/stop').catch(fail); };
+$('chatNew').onclick = function () {
+  if ($('chatLines').firstChild && !confirm('Start a new chat? The AI forgets this one. Pending changes stay.')) return;
+  api('DELETE', '/api/ai/chat').then(loadChat).catch(fail);
 };
 
 var me = null;

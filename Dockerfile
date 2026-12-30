@@ -13,6 +13,8 @@ RUN mkdir -p /out/licenses && cp LICENSE /out/licenses/serverchen.txt && cp "$(g
 
 FROM scratch
 COPY --from=build /out/ /
+# The authorities to trust in HTTPS connections to an AI provider.
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 ENV SITE_DIR=/site SITE_PORT=8080 ADMIN_HOST=0.0.0.0 ADMIN_PORT=9090 \
     STATS_FILE=/data/stats.json SETTINGS_FILE=/data/settings.json USERS_FILE=/data/users.json VERSIONS_DIR=/data/versions AI_DIR=/data/ai
 USER 65532:65532

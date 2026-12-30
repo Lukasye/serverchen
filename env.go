@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 // tmpPrefix marks in-progress files; they are hidden from listings and never served.
@@ -27,6 +28,7 @@ type config struct {
 	settingsFile   string // empty: settings live in memory only
 	versionsDir    string // empty: version history is unavailable
 	aiDir          string // empty: AI editing is unavailable
+	claudeURL      string // Claude's API
 	siteDir        string
 	maxUpload      int64 // bytes: single upload / archive
 	maxExtract     int64 // bytes: total after extraction
@@ -83,6 +85,7 @@ func loadConfig() error {
 		statsFile:    os.Getenv("STATS_FILE"),
 		settingsFile: os.Getenv("SETTINGS_FILE"),
 		versionsDir:  os.Getenv("VERSIONS_DIR"),
+		claudeURL:    strings.TrimRight(getenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com"), "/"),
 	}
 	if c.adminPort, err = port("ADMIN_PORT", 9090); err != nil {
 		return err

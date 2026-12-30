@@ -9,6 +9,7 @@ Docker image under 10 MB. Runs on a Raspberry Pi (`arm64`, `arm/v7`) and on `amd
 - **Restore** an earlier version of the site with one click.
 - **Preview** the site, **download** it as a `.zip`, and see **visits** without storing IPs or cookies.
 - **Share the work**: everyone gets their own login, and versions show who made each change.
+- **Edit with AI**: tell Claude what to change, review the diff, then accept or drop it. Optional, with your own API key.
 - **Two-factor login** with any authenticator app, optional or required for everyone.
 - **Throttle** requests per visitor IP.
 
@@ -35,17 +36,27 @@ Keep *strip top-level folder* ticked if the archive wraps the site in one folder
 
 You can also edit `./site` directly, or use the [admin API](docs/api.md) from scripts.
 
-## Reviewing changes before they go live
+## Editing with AI
 
-The **AI** tab lists changes that wait for review. They are kept outside the site until you decide:
+Enter a [Claude API key](https://platform.claude.com/) in **Settings**, then tell Claude in the **AI** tab what to change. It
+can list, read, edit, create and delete text files (up to 1 MB each), and nothing else. Its changes are kept outside the
+site until you decide:
 
 - **Accept** publishes all of them at once, as one version you can restore.
 - **Discard** drops one change, **Reset** drops all of them.
 
 If someone changes the same file on the site in the meantime, *Accept* refuses until you discard that change.
 
-serverchen does not talk to an AI by itself yet. Until then, a script or AI agent with an API token can propose text files
-through the [admin API](docs/api.md). A token cannot accept changes, but it can still write to the site directly.
+Good to know:
+
+- All users share the API key, the chat and the pending changes. Every message costs money on the key's account; set a
+  spend limit there. *New chat* keeps messages cheap, because the whole chat is sent each time.
+- The files that Claude reads are sent to Anthropic.
+- Text in a file can mislead an AI. Read the diff before you accept it.
+- The chat is lost at a restart. Pending changes are not.
+
+Other AI agents and scripts can propose changes with an API token, through the [admin API](docs/api.md). A token cannot
+use the chat or accept changes, but it can still write to the site directly.
 
 ## Users
 
@@ -107,7 +118,8 @@ The variables above work too, except `SITE_PORT_HOST`, `SITE_DIR_HOST`, `PUID` a
 | `SETTINGS_FILE` | | Settings; empty keeps them in memory |
 | `USERS_FILE` | | Users; empty keeps them in memory, so every restart goes back to `ADMIN_PASSWORD` |
 | `VERSIONS_DIR` | | Saved versions; empty turns them off |
-| `AI_DIR` | | Changes waiting for review; empty turns the AI tab off. Must not be in `SITE_DIR` |
+| `AI_DIR` | | AI settings and changes waiting for review; empty turns the AI tab off. Must not be in `SITE_DIR` |
+| `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Another address for the Claude API, for example of a gateway |
 
 </details>
 
@@ -118,6 +130,7 @@ The variables above work too, except `SITE_PORT_HOST`, `SITE_DIR_HOST`, `PUID` a
 - Any user can publish any HTML or JS on your site, and can remove the other users.
 - `users.json` in the data volume holds salted password hashes (PBKDF2), token hashes and the two-factor secrets, which
   cannot be hashed. Keep it private.
+- `ai/settings.json` in the data volume holds the Claude API key in plain text. The admin page never shows it again.
 - Five wrong two-factor codes lock that user's login for 15 minutes. Each code works once.
 - Five wrong passwords lock an IP out for 60 seconds. Behind a proxy, all clients share one IP for this and for throttling.
 - Everything in the site folder is public, including dotfiles. Don't put secrets there.

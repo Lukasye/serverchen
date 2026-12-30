@@ -11,12 +11,14 @@ import (
 	"time"
 )
 
-func readJSON(r *http.Request) (map[string]any, error) {
-	b, err := io.ReadAll(io.LimitReader(r.Body, 4097))
+func readJSON(r *http.Request) (map[string]any, error) { return readJSONUpTo(r, 4096) }
+
+func readJSONUpTo(r *http.Request, limit int) (map[string]any, error) {
+	b, err := io.ReadAll(io.LimitReader(r.Body, int64(limit)+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(b) > 4096 {
+	if len(b) > limit {
 		return nil, herr(413, "body too large")
 	}
 	out := map[string]any{}
