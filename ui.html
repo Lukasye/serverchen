@@ -63,6 +63,15 @@
   #prog { margin: .6rem 0; }
   progress { width: 100%; accent-color: var(--ink); }
   iframe { width: 100%; height: 75vh; border: 1px solid var(--ink); border-radius: 10px; background: var(--paper); }
+  #aiList { margin: .8rem 0; }
+  details { border-bottom: 1px solid var(--line); padding: .5rem 0; }
+  details:last-child { border-bottom: 0; }
+  summary { cursor: pointer; overflow-wrap: anywhere; }
+  summary button { padding: .15rem .6rem; font-size: .85rem; margin-left: .5rem; }
+  .diff { margin: .5rem 0; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .diff div { padding: 0 .4rem 0 1.4rem; text-indent: -1rem; }
+  .diff .add { background: #e3f6e5; }
+  .diff .del { background: #fbe4e4; }
   .chart { display: flex; align-items: flex-end; gap: 1px; height: 90px; margin: .6rem 0; border-bottom: 1px solid var(--ink); }
   .chart i { flex: 1; background: var(--ink); }
 </style>
@@ -99,6 +108,7 @@
       <div class="top"><strong>serverchen</strong><span><span id="whoami"></span> <button id="logout">Log out</button></span></div>
       <nav class="tabs">
         <button id="tabFiles" class="on">Files</button>
+        <button id="tabAi" hidden>AI</button>
         <button id="tabPreview">Preview</button>
         <button id="tabStatus">Visits</button>
         <button id="tabSettings">Settings</button>
@@ -110,6 +120,18 @@
     <div id="panePreview" hidden>
       <div class="bar"><button id="reload">Reload</button><a id="siteLink" target="_blank" rel="noopener">Open in new tab</a></div>
       <iframe id="frame" title="Site preview" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>
+    </div>
+    <div id="paneAi" hidden>
+      <div class="card">
+        <div class="bar">
+          <b class="grow">Pending changes</b>
+          <button id="aiReload">Reload</button>
+          <button id="aiReset">Reset</button>
+          <button id="aiAccept" class="solid">Accept</button>
+        </div>
+        <div class="muted">Nothing here is on the site until you accept it. Reset drops all of it.</div>
+        <div id="aiList"></div>
+      </div>
     </div>
     <div id="paneStatus" hidden>
       <div class="card">
@@ -135,7 +157,7 @@
           <label>Keep the last <input id="keepN" type="number" min="0" step="1" class="num"> old versions (0 = off)</label>
           <button id="keepSave" class="solid">Save</button>
         </div>
-        <div class="muted">The whole site is saved before each archive upload and each restore. Lowering the number deletes the oldest versions.</div>
+        <div class="muted">The whole site is saved before each archive upload, each restore and each accepted AI change. Versions from AI changes are counted separately. Lowering the number deletes the oldest versions.</div>
         <table id="verList"></table>
       </div>
     </div>
@@ -386,15 +408,17 @@ function tab(name) {
   var pv = name === 'preview';
   var se = name === 'settings';
   var us = name === 'users';
-  var other = st || pv || se || us;
+  var ai = name === 'ai';
+  var other = st || pv || se || us || ai;
   hideSecrets();
-  $('paneStatus').hidden = !st; $('panePreview').hidden = !pv; $('paneSettings').hidden = !se; $('paneUsers').hidden = !us; $('paneFiles').hidden = other;
-  $('tabStatus').className = st ? 'on' : ''; $('tabPreview').className = pv ? 'on' : ''; $('tabSettings').className = se ? 'on' : ''; $('tabUsers').className = us ? 'on' : '';
+  $('paneStatus').hidden = !st; $('panePreview').hidden = !pv; $('paneSettings').hidden = !se; $('paneUsers').hidden = !us; $('paneAi').hidden = !ai; $('paneFiles').hidden = other;
+  $('tabStatus').className = st ? 'on' : ''; $('tabPreview').className = pv ? 'on' : ''; $('tabSettings').className = se ? 'on' : ''; $('tabUsers').className = us ? 'on' : ''; $('tabAi').className = ai ? 'on' : '';
   $('tabFiles').className = other ? '' : 'on';
-  document.body.className = pv ? 'wide' : '';
+  document.body.className = pv || ai ? 'wide' : '';
   if (pv) loadPreview();
   if (se) loadSettings();
   if (us) loadUsers().catch(fail);
+  if (ai) loadAi().catch(fail);
   clearInterval(statusTimer);
   if (st) { loadStats(); statusTimer = setInterval(loadStats, 30000); }
 }
@@ -403,6 +427,7 @@ $('tabStatus').onclick = function () { tab('status'); };
 $('tabPreview').onclick = function () { tab('preview'); };
 $('tabSettings').onclick = function () { tab('settings'); };
 $('tabUsers').onclick = function () { tab('users'); };
+$('tabAi').onclick = function () { tab('ai'); };
 $('reload').onclick = loadPreview;
 $('zip').onclick = zipDownload;
 
@@ -429,7 +454,8 @@ function loadSettings() {
       a.textContent = when(v.time); a.title = new Date(v.time).toISOString();
       var b = document.createElement('td');
       b.className = 'muted';
-      b.textContent = (v.reason === 'restore' ? 'before restoring ' : 'before uploading ') + (v.file || (v.reason === 'restore' ? 'a version' : 'an archive'));
+      if (v.reason === 'ai') b.textContent = 'before AI changes to ' + (v.file || 'the site');
+      else b.textContent = (v.reason === 'restore' ? 'before restoring ' : 'before uploading ') + (v.file || (v.reason === 'restore' ? 'a version' : 'an archive'));
       if (v.reason === 'upload' && v.archiveSize) b.textContent += ' (' + fmt(v.archiveSize) + ')';
       if (v.user) b.textContent += ' by ' + v.user;
       var c = document.createElement('td');
@@ -493,6 +519,83 @@ function row(table, name, note, buttons) {
   tr.appendChild(a); tr.appendChild(b); tr.appendChild(c);
   table.appendChild(tr);
 }
+
+var ai = null; // the pending changes on screen; Accept publishes exactly these
+function loadAi() {
+  $('aiAccept').disabled = true;
+  return api('GET', '/api/ai').then(function (d) {
+    ai = d;
+    $('aiList').textContent = '';
+    d.changes.forEach(function (c) { $('aiList').appendChild(aiChange(c, d.changes.length <= 10)); });
+    if (!d.changes.length) $('aiList').textContent = 'No pending changes.';
+    $('aiAccept').disabled = !d.changes.length || d.changes.some(function (c) { return c.conflict; });
+  });
+}
+function aiChange(c, open) {
+  var box = document.createElement('details');
+  var head = document.createElement('summary');
+  var name = document.createElement('b');
+  name.textContent = c.path;
+  var note = document.createElement('span');
+  note.className = 'muted';
+  note.textContent = ' ' + { create: 'new file', edit: 'edited', delete: 'deleted' }[c.action] + ', ' + when(c.time).slice(0, 16) + ' by ' + c.user;
+  var drop = document.createElement('button');
+  drop.textContent = 'Discard';
+  drop.onclick = function (ev) {
+    ev.preventDefault(); // do not toggle the diff
+    if (confirm('Drop the pending change to ' + c.path + '?')) aiAction(api('POST', '/api/ai/reset?path=' + q(c.path)), 'Discarded ' + c.path);
+  };
+  head.appendChild(name); head.appendChild(note); head.appendChild(drop);
+  box.appendChild(head);
+  if (c.conflict) {
+    var warn = document.createElement('div');
+    warn.textContent = 'This file changed on the site in the meantime. Discard this change to accept the others.';
+    box.appendChild(warn);
+  }
+  var body = document.createElement('div');
+  body.className = 'diff';
+  box.appendChild(body);
+  var loaded = false;
+  box.ontoggle = function () {
+    if (!box.open || loaded) return;
+    loaded = true;
+    api('GET', '/api/ai/diff?path=' + q(c.path)).then(function (d) { drawDiff(body, d); })
+      .catch(function (e) { loaded = false; body.textContent = e.message; });
+  };
+  box.open = open || c.conflict;
+  return box;
+}
+function drawDiff(body, d) {
+  function line(cls, text) {
+    var div = document.createElement('div');
+    div.className = cls; div.textContent = text;
+    body.appendChild(div);
+  }
+  if (!d.text) line('muted', "The site's file is not text, so there is nothing to compare.");
+  else if (!d.hunks.length) line('muted', '(empty file)');
+  d.hunks.forEach(function (h) {
+    line('muted', 'Line ' + h.newStart);
+    h.lines.forEach(function (l) {
+      // A changed line ending would be invisible otherwise.
+      line({ '+': 'add', '-': 'del', '\\': 'muted' }[l.op] || '', l.op + ' ' + l.text.replace(/\r/g, '\u240d'));
+    });
+  });
+}
+function aiAction(request, okText) {
+  show('Working...');
+  return request.then(loadAi).then(function () { show(okText); })
+    .catch(function (e) { return loadAi().catch(function () {}).then(function () { fail(e); }); });
+}
+$('aiReload').onclick = function () { show(''); loadAi().catch(fail); };
+$('aiReset').onclick = function () {
+  if (confirm('Drop all pending changes? This cannot be undone.')) aiAction(api('POST', '/api/ai/reset'), 'All pending changes dropped');
+};
+$('aiAccept').onclick = function () {
+  var n = ai.changes.length;
+  var undo = ai.canUndo ? 'The current site is saved as a version first.' : 'Version history is off, so this cannot be undone.';
+  if (!confirm('Publish ' + n + (n === 1 ? ' change' : ' changes') + ' to the site? ' + undo)) return;
+  aiAction(api('POST', '/api/ai/accept?rev=' + q(ai.rev)).then(function () { return go('').catch(function () {}); }), 'The changes are live');
+};
 
 var me = null;
 function day(ms) { return when(ms).slice(0, 10); }
@@ -615,7 +718,9 @@ function start() {
   });
 }
 function openApp() {
-  return api('GET', '/api/info').then(function (i) {
+  return Promise.all([api('GET', '/api/info'), api('GET', '/api/ai').catch(function () { return { available: true }; })]).then(function (r) {
+    var i = r[0];
+    $('tabAi').hidden = !r[1].available;
     $('info').textContent = 'Site on port ' + i.sitePort + ' - content dir ' + i.siteDir;
     siteUrl = i.publicUrl || location.protocol + '//' + location.hostname + ':' + i.sitePort + '/';
     $('siteLink').href = siteUrl;

@@ -35,6 +35,18 @@ Keep *strip top-level folder* ticked if the archive wraps the site in one folder
 
 You can also edit `./site` directly, or use the [admin API](docs/api.md) from scripts.
 
+## Reviewing changes before they go live
+
+The **AI** tab lists changes that wait for review. They are kept outside the site until you decide:
+
+- **Accept** publishes all of them at once, as one version you can restore.
+- **Discard** drops one change, **Reset** drops all of them.
+
+If someone changes the same file on the site in the meantime, *Accept* refuses until you discard that change.
+
+serverchen does not talk to an AI by itself yet. Until then, a script or AI agent with an API token can propose text files
+through the [admin API](docs/api.md). A token cannot accept changes, but it can still write to the site directly.
+
 ## Users
 
 Add people in the **Users** tab. Each one gets a generated password and must choose their own at the first login.
@@ -78,7 +90,7 @@ Set these in `.env`:
 | `MAX_EXTRACT_MB` | `1024` | Max size of an archive after extraction. It may also hold at most 100,000 files and folders |
 | `LOG_REQUESTS` | | `1` logs every request, with IP |
 
-Throttling and the number of versions to keep (default 5) are in the **Settings** tab.
+Throttling and the number of versions to keep (default 5, counted separately for AI changes) are in the **Settings** tab.
 
 <details>
 <summary>Running the binary without Docker</summary>
@@ -95,6 +107,7 @@ The variables above work too, except `SITE_PORT_HOST`, `SITE_DIR_HOST`, `PUID` a
 | `SETTINGS_FILE` | | Settings; empty keeps them in memory |
 | `USERS_FILE` | | Users; empty keeps them in memory, so every restart goes back to `ADMIN_PASSWORD` |
 | `VERSIONS_DIR` | | Saved versions; empty turns them off |
+| `AI_DIR` | | Changes waiting for review; empty turns the AI tab off. Must not be in `SITE_DIR` |
 
 </details>
 
@@ -111,7 +124,7 @@ The variables above work too, except `SITE_PORT_HOST`, `SITE_DIR_HOST`, `PUID` a
 - Uploads cannot write outside the site folder, and the container runs as an unprivileged user.
 
 The site has no TLS or compression either; put Caddy, nginx or Traefik in front for those.
-Versions are saved only before archive uploads and restores, so they don't replace backups.
+Versions are saved only before archive uploads, restores and accepted AI changes, so they don't replace backups.
 
 ## Troubleshooting
 

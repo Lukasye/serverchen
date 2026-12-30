@@ -113,6 +113,9 @@ func adminRoute(w http.ResponseWriter, r *http.Request) error {
 	if handled, err := accountRoute(w, r, who); handled {
 		return err
 	}
+	if handled, err := draftRoute(w, r, who); handled {
+		return err
+	}
 
 	ok := func() error { sendJSON(w, 200, map[string]bool{"ok": true}); return nil }
 	switch key {

@@ -71,7 +71,8 @@ func open(t *testing.T) *ui {
 
 	srv := exec.Command(binary)
 	srv.Env = []string{"ADMIN_PASSWORD=" + password, "TMPDIR=" + root, "SITE_DIR=" + u.site, "SITE_HOST=127.0.0.1",
-		fmt.Sprintf("ADMIN_PORT=%d", adminPort), fmt.Sprintf("SITE_PORT=%d", sitePort), "VERSIONS_DIR=" + filepath.Join(root, "versions")}
+		fmt.Sprintf("ADMIN_PORT=%d", adminPort), fmt.Sprintf("SITE_PORT=%d", sitePort), "VERSIONS_DIR=" + filepath.Join(root, "versions"),
+		"AI_DIR=" + filepath.Join(root, "ai")}
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -393,4 +394,41 @@ func TestSettingsTab(t *testing.T) {
 	u.do(chromedp.Reload(), chromedp.WaitVisible(chromedp.CSS("#app")))
 	u.click("#tabSettings")
 	u.wait("the saved settings", `document.querySelector('#thrOn').checked && document.querySelector('#thrMax').value === '42' && document.querySelector('#keepN').value === '5'`)
+}
+
+func TestAiTab(t *testing.T) {
+	u := openLoggedIn(t)
+	u.upload("one.zip", "<h1>one</h1>\n")
+	// No AI is connected yet, so the page itself proposes the changes.
+	propose := func(path, content string) {
+		t.Helper()
+		u.do(chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`api('PUT', '/api/ai/file?path=%s', %q, 'text/plain'), undefined`, path, content)))
+		u.wait("the change to "+path, fmt.Sprintf(`(document.querySelector('#aiReload').click(), document.querySelector('#aiList').textContent.includes(%q))`, path))
+	}
+	u.click("#tabAi")
+	u.waitText("#aiList", "No pending changes.")
+	u.wait("Accept to be off", `document.querySelector('#aiAccept').disabled`)
+	propose("index.html", "<h1>two</h1>\n")
+	propose("extra.html", "<script>document.title = 'hacked'</script>")
+	u.waitText("#aiList .del", "- <h1>one</h1>")
+	u.wait("the new line", `[...document.querySelectorAll('#aiList .add')].some(e => e.textContent === '+ <h1>two</h1>')`)
+	if dir := os.Getenv("SHOTS"); dir != "" {
+		u.shot(filepath.Join(dir, "ai.png"))
+	}
+	u.wantIndex("<h1>one</h1>\n")
+
+	u.clickText("Discard") // the first one: extra.html
+	u.waitText("#msg", "Discarded extra.html")
+	u.click("#aiAccept")
+	u.waitText("#msg", "The changes are live")
+	u.waitText("#aiList", "No pending changes.")
+	u.wantIndex("<h1>two</h1>\n")
+	u.click("#tabSettings")
+	u.waitText("#verList", "before AI changes to index.html by admin")
+
+	u.click("#tabAi")
+	propose("index.html", "<h1>three</h1>\n")
+	u.click("#aiReset")
+	u.waitText("#msg", "All pending changes dropped")
+	u.wantIndex("<h1>two</h1>\n")
 }

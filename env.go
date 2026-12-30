@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,6 +26,7 @@ type config struct {
 	statsFile      string // empty: visit counters live in memory only
 	settingsFile   string // empty: settings live in memory only
 	versionsDir    string // empty: version history is unavailable
+	aiDir          string // empty: AI editing is unavailable
 	siteDir        string
 	maxUpload      int64 // bytes: single upload / archive
 	maxExtract     int64 // bytes: total after extraction
@@ -101,6 +103,14 @@ func loadConfig() error {
 	}
 	if c.siteDir, err = filepath.Abs(getenv("SITE_DIR", "site")); err != nil {
 		return err
+	}
+	if dir := os.Getenv("AI_DIR"); dir != "" {
+		if c.aiDir, err = filepath.Abs(dir); err != nil {
+			return err
+		}
+		if inside(c.siteDir, c.aiDir) {
+			return errors.New("AI_DIR must not be in SITE_DIR, where everything is public")
+		}
 	}
 	cfg = c
 	return nil

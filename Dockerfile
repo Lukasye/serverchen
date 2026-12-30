@@ -14,7 +14,7 @@ RUN mkdir -p /out/licenses && cp LICENSE /out/licenses/serverchen.txt && cp "$(g
 FROM scratch
 COPY --from=build /out/ /
 ENV SITE_DIR=/site SITE_PORT=8080 ADMIN_HOST=0.0.0.0 ADMIN_PORT=9090 \
-    STATS_FILE=/data/stats.json SETTINGS_FILE=/data/settings.json USERS_FILE=/data/users.json VERSIONS_DIR=/data/versions
+    STATS_FILE=/data/stats.json SETTINGS_FILE=/data/settings.json USERS_FILE=/data/users.json VERSIONS_DIR=/data/versions AI_DIR=/data/ai
 USER 65532:65532
 EXPOSE 8080 9090
 ENTRYPOINT ["/serverchen"]

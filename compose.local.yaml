@@ -19,7 +19,7 @@ services:
       - "127.0.0.1:${SITE_PORT_HOST:-8080}:8080"   # site
     volumes:
       - ${SITE_DIR_HOST:-./site}:/site
-      - stats:/data   # visit counters, settings, users, version history
+      - stats:/data   # visit counters, settings, users, version history, pending AI changes
 
 volumes:
   stats:
