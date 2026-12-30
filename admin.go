@@ -83,12 +83,14 @@ func adminRoute(w http.ResponseWriter, r *http.Request) error {
 		}
 		name, _ := in["username"].(string)
 		pw, _ := in["password"].(string)
-		cookie, locked := login(r, name, pw)
-		if locked {
-			return herr(429, "too many attempts, wait 60 seconds")
+		code, _ := in["code"].(string)
+		cookie, err := login(r, name, pw, code)
+		if err == errNeedCode {
+			sendJSON(w, 401, map[string]any{"error": err.Error(), "needCode": true})
+			return nil
 		}
-		if cookie == "" {
-			return herr(401, "wrong user name or password")
+		if err != nil {
+			return err
 		}
 		h.Set("Set-Cookie", cookie)
 		sendJSON(w, 200, map[string]bool{"ok": true})
@@ -104,6 +106,9 @@ func adminRoute(w http.ResponseWriter, r *http.Request) error {
 	}
 	if who.mustChange && key != "GET /api/me" && key != "POST /api/password" {
 		return herr(403, "choose your own password first")
+	}
+	if who.mustSetUpTOTP && !who.mustChange && key != "GET /api/me" && key != "POST /api/totp/setup" && key != "POST /api/totp" {
+		return herr(403, "two-factor login is now required, reload the page to set it up")
 	}
 	if handled, err := accountRoute(w, r, who); handled {
 		return err

@@ -38,7 +38,8 @@ type User struct {
 	Salt       []byte  `json:"salt"`
 	Hash       []byte  `json:"hash"`
 	Rounds     int     `json:"rounds"`
-	MustChange bool    `json:"mustChange"` // the password was generated for them; they must choose their own
+	MustChange bool    `json:"mustChange"`     // the password was generated for them; they must choose their own
+	TOTP       []byte  `json:"totp,omitempty"` // secret of the second factor; nil = off
 	Tokens     []Token `json:"tokens"`
 }
 
@@ -52,9 +53,10 @@ type Token struct {
 }
 
 var (
-	users    []User // guarded by authMu
-	userName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
-	hashing  = make(chan struct{}, 1) // one password hash at a time, so logins cannot take over a small CPU
+	users       []User // guarded by authMu
+	requireTOTP bool   // every user must set up a second factor; guarded by authMu, saved with the users
+	userName    = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
+	hashing     = make(chan struct{}, 1) // one password hash at a time, so logins cannot take over a small CPU
 )
 
 func (u *User) setPassword(password string) {
@@ -83,6 +85,13 @@ func tokenHash(token string) string {
 	return hex.EncodeToString(h[:])
 }
 
+// usersFile is the content of USERS_FILE. The rule about second factors is here and not with the
+// settings, because damaged settings fall back to defaults and API tokens can change them.
+type usersFile struct {
+	Users       []User `json:"users"`
+	RequireTOTP bool   `json:"requireTotp"`
+}
+
 func findUser(list []User, name string) *User {
 	for i := range list {
 		if list[i].Name == name {
@@ -102,7 +111,7 @@ func changeUsersLocked(fn func(list *[]User) error) error {
 		return err
 	}
 	if cfg.usersFile != "" {
-		b, err := json.Marshal(map[string]any{"users": next})
+		b, err := json.Marshal(usersFile{next, requireTOTP})
 		if err != nil {
 			return err
 		}
@@ -125,7 +134,7 @@ func loadUsers() error {
 			return fmt.Errorf("cannot read USERS_FILE: %w", err)
 		}
 		if err == nil {
-			var saved struct{ Users []User }
+			var saved usersFile
 			if err := json.Unmarshal(b, &saved); err != nil {
 				return fmt.Errorf("USERS_FILE %s is damaged: %w", cfg.usersFile, err)
 			}
@@ -137,7 +146,7 @@ func loadUsers() error {
 			if len(saved.Users) == 0 {
 				return fmt.Errorf("USERS_FILE %s has no users", cfg.usersFile)
 			}
-			users = saved.Users
+			users, requireTOTP = saved.Users, saved.RequireTOTP
 		}
 	}
 	if len(users) > 0 && !cfg.resetAdmin {
@@ -161,14 +170,14 @@ func loadUsers() error {
 			u = &(*list)[len(*list)-1]
 		}
 		u.setPassword(cfg.password)
-		u.MustChange = false
+		u.MustChange, u.TOTP = false, nil // the phone may be what was lost
 		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("cannot save USERS_FILE: %w", err)
 	}
 	if cfg.resetAdmin {
-		log.Printf("RESET_ADMIN: user %q now has the password from ADMIN_PASSWORD. Remove RESET_ADMIN, or every start does this again", firstUser)
+		log.Printf("RESET_ADMIN: user %q now has the password from ADMIN_PASSWORD and no two-factor login. Remove RESET_ADMIN, or every start does this again", firstUser)
 	}
 	return nil
 }
@@ -251,6 +260,7 @@ func removeUser(by, name string) error {
 		return err
 	}
 	endSessionsLocked(name, "")
+	clearTOTPLocked(name)
 	log.Printf("%s removed user %s", by, name)
 	return nil
 }
@@ -345,9 +355,11 @@ func accountRoute(w http.ResponseWriter, r *http.Request, who *identity) (handle
 	key := r.Method + " " + r.URL.Path
 	switch key {
 	case "GET /api/me":
-		sendJSON(w, 200, map[string]any{"name": who.name, "mustChange": who.mustChange, "minPassword": minPassword})
+		sendJSON(w, 200, map[string]any{"name": who.name, "mustChange": who.mustChange, "minPassword": minPassword,
+			"totp": who.totp, "mustSetUpTotp": who.mustSetUpTOTP})
 		return true, nil
 	case "POST /api/password", "GET /api/users", "POST /api/users", "DELETE /api/users", "POST /api/users/reset",
+		"POST /api/users/reset-totp", "POST /api/users/require-totp", "POST /api/totp/setup", "POST /api/totp", "DELETE /api/totp",
 		"GET /api/tokens", "POST /api/tokens", "DELETE /api/tokens":
 	default:
 		return false, nil
@@ -359,7 +371,9 @@ func accountRoute(w http.ResponseWriter, r *http.Request, who *identity) (handle
 
 	q := r.URL.Query()
 	in := map[string]any{}
-	if key == "POST /api/password" || key == "POST /api/users" || key == "POST /api/tokens" {
+	switch key {
+	case "POST /api/password", "POST /api/users", "POST /api/tokens", "POST /api/users/require-totp",
+		"POST /api/totp/setup", "POST /api/totp", "DELETE /api/totp":
 		if in, err = readJSON(r); err != nil {
 			return true, err
 		}
@@ -377,14 +391,16 @@ func accountRoute(w http.ResponseWriter, r *http.Request, who *identity) (handle
 			Name       string `json:"name"`
 			Created    int64  `json:"created"`
 			MustChange bool   `json:"mustChange"`
+			TOTP       bool   `json:"totp"`
 		}
 		list := []item{}
 		authMu.Lock()
 		for _, u := range users {
-			list = append(list, item{u.Name, u.Created, u.MustChange})
+			list = append(list, item{u.Name, u.Created, u.MustChange, u.TOTP != nil})
 		}
+		required := requireTOTP
 		authMu.Unlock()
-		out = map[string]any{"users": list, "saved": cfg.usersFile != ""}
+		out = map[string]any{"users": list, "saved": cfg.usersFile != "", "requireTotp": required}
 
 	case "POST /api/users":
 		var pw string
@@ -398,6 +414,25 @@ func accountRoute(w http.ResponseWriter, r *http.Request, who *identity) (handle
 
 	case "DELETE /api/users":
 		err = removeUser(who.name, q.Get("name"))
+
+	case "POST /api/users/reset-totp":
+		err = resetTOTP(who.name, q.Get("name"))
+
+	case "POST /api/users/require-totp":
+		on, isBool := in["on"].(bool)
+		if !isBool {
+			return true, herr(400, "on must be true or false")
+		}
+		err = setRequireTOTP(who.name, on)
+
+	case "POST /api/totp/setup":
+		out, err = setupTOTP(r, who, str("password"))
+
+	case "POST /api/totp":
+		err = confirmTOTP(who, str("code"))
+
+	case "DELETE /api/totp":
+		err = disableTOTP(r, who, str("password"))
 
 	case "GET /api/tokens":
 		type item struct {

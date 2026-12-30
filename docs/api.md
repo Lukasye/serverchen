@@ -6,13 +6,18 @@ Authenticate with the login session cookie, or with an API token: `Authorization
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/api/login` | `{"username": "...", "password": "..."}` sets the session cookie |
+| POST | `/api/login` | `{"username": "...", "password": "...", "code": "..."}` sets the session cookie. Without `code`, a user with two-factor login gets 401 with `needCode: true` |
 | POST | `/api/logout` | Ends the session |
-| GET | `/api/me` | `{name, mustChange, minPassword}`. While `mustChange` is true, the session can only set a password |
+| GET | `/api/me` | `{name, mustChange, minPassword, totp, mustSetUpTotp}`. While `mustChange` is true, the session can only set a password; while `mustSetUpTotp` is true, it can only set up two-factor login |
 | POST | `/api/password` | *Login only.* `{"current": "...", "password": "..."}` changes your password and ends your other sessions. `current` is not needed while `mustChange` is true |
-| GET | `/api/users` | *Login only.* `{users: [{name, created, mustChange}], saved}`. `saved` is false when `USERS_FILE` is not set |
+| GET | `/api/users` | *Login only.* `{users: [{name, created, mustChange, totp}], saved, requireTotp}`. `saved` is false when `USERS_FILE` is not set |
 | POST | `/api/users` | *Login only.* `{"name": "..."}` adds a user; returns their generated `password` |
 | POST | `/api/users/reset?name=` | *Login only.* Gives another user a new generated password, ends their sessions; returns the `password`. Their tokens keep working |
+| POST | `/api/users/reset-totp?name=` | *Login only.* Turns off two-factor login for another user and ends their sessions |
+| POST | `/api/users/require-totp` | *Login only.* `{"on": true}` makes two-factor login required for all users. You must use it yourself first |
+| POST | `/api/totp/setup` | *Login only.* Starts your two-factor setup; returns `{secret, uri, qr, qrSize}`. `qr` is an SVG path, `qrSize` units wide. Needs `{"password": "..."}` if two-factor login is already on |
+| POST | `/api/totp` | *Login only.* `{"code": "..."}` confirms the setup, turns it on and ends your other sessions |
+| DELETE | `/api/totp` | *Login only.* `{"password": "..."}` turns off your two-factor login. Refused with 409 while it is required for all |
 | DELETE | `/api/users?name=` | *Login only.* Removes another user with their sessions and tokens |
 | GET | `/api/tokens` | *Login only.* `{tokens: [{id, name, created}]}`, your own |
 | POST | `/api/tokens` | *Login only.* `{"name": "..."}` creates a token for you (50 at most); returns the `token` once |
