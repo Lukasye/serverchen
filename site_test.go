@@ -3,10 +3,12 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -83,6 +85,67 @@ func TestSiteRangesAndHead(t *testing.T) {
 	r := s.do("HEAD", s.pub+"/range.txt", "")
 	if r.status != 200 || r.header.Get("Content-Length") != "10" || r.body != "" {
 		t.Errorf("HEAD = %d %q %v", r.status, r.body, r.header)
+	}
+}
+
+func TestSiteCutsOffStalledClients(t *testing.T) {
+	oldCfg, oldTimeout := cfg, stallTimeout
+	cfg.siteDir, stallTimeout = t.TempDir(), 500*time.Millisecond
+	const size = 64 << 20 // far more than the socket buffers hold
+	for _, name := range []string{"big.bin", "404.html"} {
+		p := filepath.Join(cfg.siteDir, name)
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(p, size); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Restore the globals only when no handler can still read them.
+	var running sync.WaitGroup
+	srv := siteServer()
+	h := srv.Handler
+	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		running.Add(1)
+		defer running.Done()
+		h.ServeHTTP(w, r)
+	})
+	go srv.Serve(l)
+	t.Cleanup(func() {
+		srv.Close()
+		running.Wait()
+		cfg, stallTimeout = oldCfg, oldTimeout
+	})
+
+	// fetch reads the body in 1 MB steps with a pause before each, after an initial stall.
+	fetch := func(path string, stall, pause time.Duration) (n int64) {
+		res, err := http.Get("http://" + l.Addr().String() + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		time.Sleep(stall)
+		for {
+			m, err := io.CopyN(io.Discard, res.Body, 1<<20)
+			n += m
+			if err != nil {
+				return n
+			}
+			time.Sleep(pause)
+		}
+	}
+	for _, path := range []string{"/big.bin", "/missing"} {
+		if n := fetch(path, 3*stallTimeout, 0); n >= size {
+			t.Errorf("%s: a stalled client still got all %d bytes", path, n)
+		}
+		// Slow but steady: takes over twice the timeout in total.
+		if n := fetch(path, 0, 20*time.Millisecond); n != size {
+			t.Errorf("%s: a slow client got %d of %d bytes", path, n, size)
+		}
 	}
 }
 

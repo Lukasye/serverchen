@@ -35,6 +35,19 @@ func TestLoginAndLogout(t *testing.T) {
 	wantStatus(t, s.do("GET", s.admin+"/api/files", "", cookie), 401) // ended on the server too
 }
 
+// Behind a TLS proxy the cookie must never travel over plain HTTP; without TLS, Secure would break the login.
+func TestCookieSecureOverHTTPS(t *testing.T) {
+	s := newServer(t)
+	host := strings.TrimPrefix(s.admin, "http://")
+	for origin, want := range map[string]bool{"https://" + host: true, "http://" + host: false} {
+		r := s.do("POST", s.admin+"/api/login", `{"password":"`+testPassword+`"}`, "Origin: "+origin)
+		wantStatus(t, r, 200)
+		if set := r.header.Get("Set-Cookie"); strings.Contains(set, "; Secure") != want {
+			t.Errorf("Origin %s: cookie %q, want Secure: %v", origin, set, want)
+		}
+	}
+}
+
 func TestLoginRejectsBadBodies(t *testing.T) {
 	s := newServer(t)
 	wantStatus(t, s.do("POST", s.admin+"/api/login", "{"), 400)

@@ -41,11 +41,35 @@ func archiveName(raw string, strip int, trusted bool) (name string, ok bool, err
 	return strings.Join(parts, "/"), true, nil
 }
 
-// extractor writes entries into a fresh staging dir and enforces the total size cap.
+// maxItems caps the files and folders one uploaded archive may create: empty ones cost no bytes, but
+// they do use up inodes. A variable only so that tests can lower it.
+var maxItems = 100_000
+
+// extractor writes entries into a fresh staging dir and enforces the caps on size and number of items.
 type extractor struct {
-	stage string
-	total int64
-	limit int64 // cap on the total bytes written
+	stage     string
+	total     int64
+	limit     int64 // cap on the total bytes unpacked, including those of skipped entries
+	items     int
+	itemLimit int // cap on the files and folders created
+}
+
+// capReader fails with a 413 once more than left bytes were read.
+type capReader struct {
+	r    io.Reader
+	left int64
+}
+
+func (c *capReader) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		return 0, herr(413, "archive expands too large")
+	}
+	if int64(len(p)) > c.left {
+		p = p[:c.left]
+	}
+	n, err := c.r.Read(p)
+	c.left -= int64(n)
+	return n, err
 }
 
 func (x *extractor) target(name string) (string, error) {
@@ -56,15 +80,49 @@ func (x *extractor) target(name string) (string, error) {
 	return t, nil
 }
 
+// count notes one more file or folder.
+func (x *extractor) count() error {
+	if x.items++; x.items > x.itemLimit {
+		return herr(413, "archive has too many files and folders")
+	}
+	return nil
+}
+
 func (x *extractor) dir(name string) error {
 	t, err := x.target(name)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(t, 0o755); err != nil {
+	return x.mkdirAll(t, name)
+}
+
+// mkdirAll is os.MkdirAll, but counts every folder it creates: one entry can name a long chain of them.
+func (x *extractor) mkdirAll(t, name string) error {
+	if s, err := os.Stat(t); err == nil && s.IsDir() {
+		return nil
+	}
+	if t != x.stage {
+		if err := x.mkdirAll(filepath.Dir(t), name); err != nil {
+			return err
+		}
+	}
+	if err := x.count(); err != nil {
+		return err
+	}
+	if err := os.Mkdir(t, 0o755); err != nil {
 		return herr(422, "cannot extract "+name)
 	}
 	return nil
+}
+
+// skip reads past an unwanted entry. Its bytes must be unpacked to get to the next one, so they count.
+func (x *extractor) skip(r io.Reader) error {
+	n, err := io.Copy(io.Discard, io.LimitReader(r, x.limit-x.total+1))
+	x.total += n
+	if x.total > x.limit {
+		return herr(413, "archive expands too large")
+	}
+	return err
 }
 
 // file writes one entry. want is the size the archive declares for it; the bytes actually read must match.
@@ -73,8 +131,11 @@ func (x *extractor) file(name string, r io.Reader, mode os.FileMode, want int64)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(t), 0o755); err != nil {
-		return herr(422, "cannot extract "+name)
+	if err := x.mkdirAll(filepath.Dir(t), name); err != nil {
+		return err
+	}
+	if err := x.count(); err != nil {
+		return err
 	}
 	perm := os.FileMode(0o644)
 	if mode&0o111 != 0 {
@@ -98,7 +159,7 @@ func (x *extractor) file(name string, r io.Reader, mode os.FileMode, want int64)
 	return err
 }
 
-// extractTar unpacks a .tar.gz into stage. trusted is for our own version snapshots: no size cap, nothing skipped.
+// extractTar unpacks a .tar.gz into stage. trusted is for our own version snapshots: no caps, nothing skipped.
 func extractTar(file, stage string, strip int, trusted bool) error {
 	f, err := os.Open(file)
 	if err != nil {
@@ -110,15 +171,22 @@ func extractTar(file, stage string, strip int, trusted bool) error {
 	if err != nil {
 		return bad
 	}
-	x := &extractor{stage: stage, limit: cfg.maxExtract}
+	x := &extractor{stage: stage, limit: cfg.maxExtract, itemLimit: maxItems}
+	// Headers are unpacked inside tr.Next, where x cannot count them, so the whole stream has a cap too:
+	// the contents plus a generous 4 KB of headers per item.
+	stream := &capReader{gz, cfg.maxExtract + int64(maxItems)*4096}
 	if trusted {
-		x.limit = math.MaxInt64 - 1
+		x.limit, x.itemLimit, stream.left = math.MaxInt64-1, math.MaxInt, math.MaxInt64
 	}
-	tr := tar.NewReader(gz)
+	tr := tar.NewReader(stream)
 	for {
+		var he *httpError
 		h, err := tr.Next()
 		if err == io.EOF {
 			return nil
+		}
+		if errors.As(err, &he) {
+			return err
 		}
 		if err != nil {
 			return bad
@@ -127,17 +195,14 @@ func extractTar(file, stage string, strip int, trusted bool) error {
 		if err != nil {
 			return err
 		}
-		if !ok {
-			continue
-		}
-		switch h.Typeflag {
-		case tar.TypeDir:
+		switch {
+		case ok && h.Typeflag == tar.TypeDir:
 			err = x.dir(name)
-		case tar.TypeReg:
+		case ok && h.Typeflag == tar.TypeReg:
 			err = x.file(name, tr, os.FileMode(h.Mode), h.Size)
-		default: // symlinks, hardlinks and special files are skipped
+		default: // symlinks, hardlinks and special files are skipped too
+			err = x.skip(tr)
 		}
-		var he *httpError
 		if err != nil {
 			if errors.As(err, &he) {
 				return err
@@ -163,7 +228,7 @@ func extractZip(file, stage string, strip int) error {
 	if declared > uint64(cfg.maxExtract) {
 		return herr(413, "archive expands too large")
 	}
-	x := &extractor{stage: stage, limit: cfg.maxExtract}
+	x := &extractor{stage: stage, limit: cfg.maxExtract, itemLimit: maxItems}
 	for _, f := range zr.File {
 		name, ok, err := archiveName(f.Name, strip, false)
 		if err != nil {
