@@ -29,12 +29,14 @@ type Version struct {
 	ArchiveSize int64  `json:"archiveSize"` // size of that uploaded archive in bytes
 	SiteBytes   int64  `json:"siteBytes"`   // total size of the saved site's files, uncompressed
 	Files       int    `json:"files"`       // number of files in it
+	User        string `json:"user"`        // who uploaded or restored; empty for versions from before there were users
 }
 
 // replacedBy says what is about to replace the site, for the version's notes.
 type replacedBy struct {
 	File string
 	Size int64
+	User string
 }
 
 // notes is saved as <id>.json next to the snapshot.
@@ -43,6 +45,7 @@ type notes struct {
 	ArchiveSize int64  `json:"archiveSize"`
 	SiteBytes   int64  `json:"siteBytes"`
 	Files       int    `json:"files"`
+	User        string `json:"user"`
 }
 
 var versionID = regexp.MustCompile(`^(\d{13})-(upload|restore)$`)
@@ -77,7 +80,7 @@ func listVersions() []Version {
 		if b, err := os.ReadFile(filepath.Join(cfg.versionsDir, id+".json")); err == nil {
 			var n notes
 			if json.Unmarshal(b, &n) == nil {
-				v.File, v.ArchiveSize, v.SiteBytes, v.Files = n.File, n.ArchiveSize, n.SiteBytes, n.Files
+				v.File, v.ArchiveSize, v.SiteBytes, v.Files, v.User = n.File, n.ArchiveSize, n.SiteBytes, n.Files, n.User
 			}
 		}
 		out = append(out, v)
@@ -134,10 +137,10 @@ func snapshot(reason string, by replacedBy) error {
 	if err != nil {
 		return err
 	}
-	n.File, n.ArchiveSize = by.File, by.Size
+	n.File, n.ArchiveSize, n.User = by.File, by.Size, by.User
 	id := fmt.Sprintf("%d-%s", time.Now().UnixMilli(), reason)
 	if b, err := json.Marshal(n); err == nil {
-		writeFileAtomic(filepath.Join(cfg.versionsDir, id+".json"), b) // notes are optional; the snapshot is not
+		writeFileAtomic(filepath.Join(cfg.versionsDir, id+".json"), b, 0o644) // notes are optional; the snapshot is not
 	}
 	if err := os.Rename(tmp, filepath.Join(cfg.versionsDir, id+".tgz")); err != nil {
 		return err

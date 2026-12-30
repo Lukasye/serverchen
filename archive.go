@@ -338,7 +338,7 @@ func swap(dest, stage string) (old string, err error) {
 
 // restoreVersion replaces the whole site with a saved version. The current site is saved as a
 // new version first, so a restore can be undone.
-func restoreVersion(id string) error {
+func restoreVersion(id, user string) error {
 	file, err := versionFile(id)
 	if err != nil {
 		return err
@@ -347,7 +347,7 @@ func restoreVersion(id string) error {
 	if err != nil {
 		return err
 	}
-	return replaceContents(root, "restore", replacedBy{File: id}, func(stage string) error { return extractTar(file, stage, 0, true) })
+	return replaceContents(root, "restore", replacedBy{File: id, User: user}, func(stage string) error { return extractTar(file, stage, 0, true) })
 }
 
 // extractArchive unpacks an uploaded .zip or .tar.gz (detected by magic bytes) into a folder of the
@@ -355,7 +355,8 @@ func restoreVersion(id string) error {
 //
 // name and declared are what the browser says it sent (file name and size, 0 = unknown). The bytes
 // received must match the declared size, so a cut-off upload is refused instead of half unpacked.
-func extractArchive(rel string, body io.Reader, strip int, name string, declared int64) error {
+// user is who uploads it.
+func extractArchive(rel string, body io.Reader, strip int, name string, declared int64, user string) error {
 	dest, err := resolveSafe(rel)
 	if err != nil {
 		return err
@@ -389,14 +390,14 @@ func extractArchive(rel string, body io.Reader, strip int, name string, declared
 	if !isGz && !isZip {
 		return herr(422, "unsupported archive (use .zip or .tar.gz)")
 	}
-	err = replaceContents(dest, "upload", replacedBy{name, n}, func(stage string) error {
+	err = replaceContents(dest, "upload", replacedBy{name, n, user}, func(stage string) error {
 		if isGz {
 			return extractTar(tmp.Name(), stage, strip, false)
 		}
 		return extractZip(tmp.Name(), stage, strip)
 	})
 	if err == nil {
-		log.Printf("upload %q (%d bytes) into /%s", name, n, rel)
+		log.Printf("%s uploaded %q (%d bytes) into /%s", user, name, n, rel)
 	}
 	return err
 }

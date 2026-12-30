@@ -12,7 +12,9 @@ import (
 const tmpPrefix = ".sctmp-"
 
 type config struct {
-	password       string
+	password       string // creates the first user; not used once USERS_FILE exists
+	resetAdmin     bool   // set the first user's password to password again at start
+	usersFile      string // empty: users live in memory only
 	adminHost      string
 	adminPort      int
 	siteHost       string
@@ -70,6 +72,8 @@ func loadConfig() error {
 	var err error
 	c := config{
 		password:     os.Getenv("ADMIN_PASSWORD"),
+		resetAdmin:   truthy.MatchString(os.Getenv("RESET_ADMIN")),
+		usersFile:    os.Getenv("USERS_FILE"),
 		adminHost:    getenv("ADMIN_HOST", "127.0.0.1"),
 		siteHost:     getenv("SITE_HOST", "0.0.0.0"),
 		publicURL:    os.Getenv("SITE_PUBLIC_URL"),

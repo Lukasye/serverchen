@@ -55,6 +55,7 @@ type server struct {
 	admin, pub string // base URLs
 	sitePort   int
 	env        []string
+	token      string // API token of the first user, see api
 	cmd        *exec.Cmd
 	out        bytes.Buffer
 }
@@ -90,6 +91,7 @@ func newServer(t *testing.T, env ...string) *server {
 		"ADMIN_PASSWORD=" + testPassword, "SITE_DIR=" + s.site, "SITE_HOST=127.0.0.1",
 		fmt.Sprintf("ADMIN_PORT=%d", adminPort), fmt.Sprintf("SITE_PORT=%d", sitePort),
 		"MAX_EXTRACT_MB=1", "VERSIONS_DIR=" + filepath.Join(root, "versions"),
+		"USERS_FILE=" + filepath.Join(root, "data", "users.json"),
 	}, env...)
 	s.start()
 	t.Cleanup(func() {
@@ -162,10 +164,13 @@ func (s *server) do(method, url, body string, headers ...string) response {
 	return response{res.StatusCode, res.Header, string(b)}
 }
 
-// api calls the admin API with the password; get fetches from the public site.
+// api calls the admin API with a token of the first user; get fetches from the public site.
 func (s *server) api(method, path, body string, headers ...string) response {
 	s.t.Helper()
-	return s.do(method, s.admin+path, body, append([]string{"Authorization: Bearer " + testPassword}, headers...)...)
+	if s.token == "" {
+		s.token = s.newToken(s.session(firstUser, testPassword))
+	}
+	return s.do(method, s.admin+path, body, append([]string{"Authorization: Bearer " + s.token}, headers...)...)
 }
 
 func (s *server) get(path string, headers ...string) response {
@@ -185,8 +190,34 @@ func (s *server) ok(method, path, body string) response {
 
 func (s *server) login(password string) response {
 	s.t.Helper()
-	b, _ := json.Marshal(map[string]string{"password": password})
+	return s.loginAs(firstUser, password)
+}
+
+func (s *server) loginAs(user, password string) response {
+	s.t.Helper()
+	b, _ := json.Marshal(map[string]string{"username": user, "password": password})
 	return s.do("POST", s.admin+"/api/login", string(b))
+}
+
+// session logs in and returns the Cookie header.
+func (s *server) session(user, password string) string {
+	s.t.Helper()
+	r := s.loginAs(user, password)
+	if r.status != 200 {
+		s.t.Fatalf("login as %s: status %d: %s", user, r.status, r.body)
+	}
+	return "Cookie: " + strings.SplitN(r.header.Get("Set-Cookie"), ";", 2)[0]
+}
+
+func (s *server) newToken(cookie string) string {
+	s.t.Helper()
+	r := s.do("POST", s.admin+"/api/tokens", `{"name":"test"}`, cookie)
+	var out struct{ Token string }
+	decode(s.t, r, &out)
+	if r.status != 200 || out.Token == "" {
+		s.t.Fatalf("create token: status %d: %s", r.status, r.body)
+	}
+	return out.Token
 }
 
 // names lists a site folder through the API.

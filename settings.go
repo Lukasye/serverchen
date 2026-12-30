@@ -86,7 +86,7 @@ func updateSettings(next Settings) error {
 		return nil
 	}
 	b, _ := json.Marshal(current)
-	return writeFileAtomic(cfg.settingsFile, b)
+	return writeFileAtomic(cfg.settingsFile, b, 0o644)
 }
 
 func loadSettings() {
@@ -108,9 +108,9 @@ func loadSettings() {
 	}
 }
 
-func writeFileAtomic(path string, b []byte) error {
+func writeFileAtomic(path string, b []byte, perm os.FileMode) error {
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	if err := os.WriteFile(tmp, b, perm); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)

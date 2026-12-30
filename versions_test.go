@@ -124,7 +124,7 @@ func TestVersionNotes(t *testing.T) {
 	archive := makeZip(t, file{"n.txt", "after"}, file{"m.txt", "more"})
 	s.ok("POST", "/api/extract?path=&name=%2Fevil%2Fdir%5Cmy%20site.zip", archive)
 	v := s.versions()[0]
-	if v.File != "my site.zip" || v.ArchiveSize != int64(len(archive)) || v.SiteBytes != 6 || v.Files != 1 || v.Size == 0 {
+	if v.File != "my site.zip" || v.User != "admin" || v.ArchiveSize != int64(len(archive)) || v.SiteBytes != 6 || v.Files != 1 || v.Size == 0 {
 		t.Errorf("version = %+v", v)
 	}
 }

@@ -1,12 +1,22 @@
 # Admin API
 
-Authenticate with the login session cookie, or `Authorization: Bearer <password>` (handy for scripts).
+Authenticate with the login session cookie, or with an API token: `Authorization: Bearer <token>`. Create tokens in the
+**Users** tab. Requests marked *login only* refuse tokens with 403.
 `path` is relative to the content folder.
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/api/login` | `{"password": "..."}` sets the session cookie |
+| POST | `/api/login` | `{"username": "...", "password": "..."}` sets the session cookie |
 | POST | `/api/logout` | Ends the session |
+| GET | `/api/me` | `{name, mustChange, minPassword}`. While `mustChange` is true, the session can only set a password |
+| POST | `/api/password` | *Login only.* `{"current": "...", "password": "..."}` changes your password and ends your other sessions. `current` is not needed while `mustChange` is true |
+| GET | `/api/users` | *Login only.* `{users: [{name, created, mustChange}], saved}`. `saved` is false when `USERS_FILE` is not set |
+| POST | `/api/users` | *Login only.* `{"name": "..."}` adds a user; returns their generated `password` |
+| POST | `/api/users/reset?name=` | *Login only.* Gives another user a new generated password, ends their sessions; returns the `password`. Their tokens keep working |
+| DELETE | `/api/users?name=` | *Login only.* Removes another user with their sessions and tokens |
+| GET | `/api/tokens` | *Login only.* `{tokens: [{id, name, created}]}`, your own |
+| POST | `/api/tokens` | *Login only.* `{"name": "..."}` creates a token for you (50 at most); returns the `token` once |
+| DELETE | `/api/tokens?id=` | *Login only.* Revokes one of your tokens |
 | GET | `/api/info` | Site port, content dir and public URL |
 | GET | `/api/files?path=` | List a folder |
 | GET | `/api/file?path=` | Download a file |
@@ -19,11 +29,11 @@ Authenticate with the login session cookie, or `Authorization: Bearer <password>
 | GET | `/api/stats` | Page views and 2xx/3xx/4xx/5xx responses per hour for the last 7 days |
 | GET | `/api/settings` | `{throttle: {enabled, perMinute}, keepVersions, versionsAvailable, ...}` |
 | PUT | `/api/settings` | JSON with any of `throttle.enabled`, `throttle.perMinute` (1-100000), `keepVersions` (0-100); returns the new settings. Lowering `keepVersions` deletes the oldest versions |
-| GET | `/api/versions` | `{versions: [{id, time, reason, file, archiveSize, siteBytes, files, size}]}`, newest first. `reason` is what replaced the site (`upload` or `restore`), `file` the uploaded archive's name (or the restored version's id), `archiveSize` its bytes, `siteBytes` and `files` the saved site's uncompressed size and file count, `size` the stored `.tgz`. Files are `VERSIONS_DIR/<id>.tgz` with notes in `<id>.json` |
+| GET | `/api/versions` | `{versions: [{id, time, reason, file, archiveSize, siteBytes, files, user, size}]}`, newest first. `reason` is what replaced the site (`upload` or `restore`), `file` the uploaded archive's name (or the restored version's id), `archiveSize` its bytes, `siteBytes` and `files` the saved site's uncompressed size and file count, `user` who uploaded or restored, `size` the stored `.tgz`. Files are `VERSIONS_DIR/<id>.tgz` with notes in `<id>.json` |
 | POST | `/api/versions/restore?id=` | Replace the whole site with that version; the current site is saved as a new version first |
 
 ```sh
-P=http://127.0.0.1:9090; H="Authorization: Bearer $ADMIN_PASSWORD"
+P=http://127.0.0.1:9090; H="Authorization: Bearer $SERVERCHEN_TOKEN"
 curl -H "$H" -X PUT --data-binary @robots.txt "$P/api/file?path=robots.txt"
 curl -H "$H" -X POST --data-binary @site.zip   "$P/api/extract?path=&strip=1"
 curl -H "$H" "$P/api/files?path="

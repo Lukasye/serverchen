@@ -9,6 +9,7 @@ func TestAuthRequired(t *testing.T) {
 	s := newServer(t)
 	wantStatus(t, s.do("GET", s.admin+"/api/files", ""), 401)
 	wantStatus(t, s.do("GET", s.admin+"/api/files", "", "Authorization: Bearer nope"), 401)
+	wantStatus(t, s.do("GET", s.admin+"/api/files", "", "Authorization: Bearer "+testPassword), 401) // tokens only
 	wantStatus(t, s.do("GET", s.admin+"/api/files", "", "Cookie: sc_sid=made-up"), 401)
 	wantStatus(t, s.do("GET", s.admin+"/", ""), 200) // the login page itself
 }
@@ -40,7 +41,7 @@ func TestCookieSecureOverHTTPS(t *testing.T) {
 	s := newServer(t)
 	host := strings.TrimPrefix(s.admin, "http://")
 	for origin, want := range map[string]bool{"https://" + host: true, "http://" + host: false} {
-		r := s.do("POST", s.admin+"/api/login", `{"password":"`+testPassword+`"}`, "Origin: "+origin)
+		r := s.do("POST", s.admin+"/api/login", `{"username":"admin","password":"`+testPassword+`"}`, "Origin: "+origin)
 		wantStatus(t, r, 200)
 		if set := r.header.Get("Set-Cookie"); strings.Contains(set, "; Secure") != want {
 			t.Errorf("Origin %s: cookie %q, want Secure: %v", origin, set, want)
@@ -64,13 +65,13 @@ func TestCrossOriginRefused(t *testing.T) {
 
 func TestLockout(t *testing.T) {
 	s := newServer(t)
-	for range maxFails {
-		wantStatus(t, s.login("bad"), 401)
+	s.ok("GET", "/api/files", "")
+	for i := range maxFails {
+		wantStatus(t, s.loginAs([]string{"admin", "nobody"}[i%2], "bad"), 401)
 	}
 	wantStatus(t, s.login("bad"), 429)
-	// Even the correct password is refused while locked, via login and Bearer.
-	wantStatus(t, s.login(testPassword), 429)
-	wantStatus(t, s.api("GET", "/api/files", ""), 401)
+	wantStatus(t, s.login(testPassword), 429) // even the correct password is refused while locked
+	s.ok("GET", "/api/files", "")             // tokens cannot be guessed, so scripts go on
 }
 
 func TestSuccessResetsFailures(t *testing.T) {

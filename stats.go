@@ -100,7 +100,7 @@ func saveStats() {
 	}
 	statsMu.Unlock()
 	b, _ := json.Marshal(map[string]any{"hours": saved})
-	if err := writeFileAtomic(cfg.statsFile, b); err != nil {
+	if err := writeFileAtomic(cfg.statsFile, b, 0o644); err != nil {
 		fmt.Fprintf(os.Stderr, "cannot save stats: %v\n", err)
 	}
 }
