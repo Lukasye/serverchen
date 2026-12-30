@@ -5,6 +5,10 @@ package e2e
 import (
 	"archive/zip"
 	"context"
+	"crypto/hmac"
+	"crypto/sha1"
+	"encoding/base32"
+	bin "encoding/binary"
 	"fmt"
 	"net"
 	"os"
@@ -280,6 +284,98 @@ func TestUsersTab(t *testing.T) {
 	u.waitText("#msg", "Password changed")
 	u.clickText("Remove") // the only other user: admin
 	u.waitText("#msg", "Removed admin")
+}
+
+// totpCode is what an authenticator app does (RFC 6238). The server accepts one step more or less.
+func totpCode(t *testing.T, key string, offset int64) string {
+	t.Helper()
+	secret, err := base32.StdEncoding.DecodeString(strings.ReplaceAll(key, " ", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := hmac.New(sha1.New, secret)
+	msg := make([]byte, 8)
+	bin.BigEndian.PutUint64(msg, uint64(time.Now().Unix()/30+offset))
+	m.Write(msg)
+	h := m.Sum(nil)
+	return fmt.Sprintf("%06d", bin.BigEndian.Uint32(h[h[19]&15:])&0x7fffffff%1_000_000)
+}
+
+func TestTwoFactorLogin(t *testing.T) {
+	u := openLoggedIn(t)
+	key := func() string {
+		t.Helper()
+		u.do(chromedp.WaitVisible(chromedp.CSS("#totpForm")))
+		s, err := chromedp.Run(u.ctx, chromedp.Evaluate[string](`document.querySelector('#totpKey').textContent`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	u.click("#tabUsers")
+	u.waitText("#totpState", "off")
+	u.click("#totpSetup")
+	key()
+	u.click("#totpCancel")
+	u.waitText("#totpState", "off")
+	u.click("#totpSetup")
+	k := key()
+	u.wait("the QR code", `document.querySelector('#totpQr path').getBBox().width === 41`)
+	u.do(chromedp.SetValue(chromedp.CSS("#totpCode"), "000"))
+	u.click("#totpForm .solid")
+	u.waitText("#msg", "wrong code")
+	u.do(chromedp.SetValue(chromedp.CSS("#totpCode"), totpCode(t, k, 0)))
+	u.click("#totpForm .solid")
+	u.waitText("#totpState", "on")
+
+	u.click("#totpAll")
+	u.waitText("#msg", "All users must now use two-factor login")
+	u.do(chromedp.SetValue(chromedp.CSS("#newUser"), "bob"), chromedp.Click(chromedp.CSS("#userForm button")))
+	u.waitText("#msg", "Added bob")
+	generated, err := chromedp.Run(u.ctx, chromedp.Evaluate[string](`document.querySelector('#userSecret code').textContent`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	u.click("#logout")
+	u.do(chromedp.WaitVisible(chromedp.CSS("#loginForm")))
+	u.login(password)
+	u.waitText("#msg", "enter the code from your authenticator app")
+	u.do(chromedp.SetValue(chromedp.CSS("#code"), totpCode(t, k, 1)))
+	u.click("#loginForm button")
+	u.do(chromedp.WaitVisible(chromedp.CSS("#paneFiles")))
+
+	// A new user is led through both steps.
+	u.click("#logout")
+	u.do(chromedp.WaitVisible(chromedp.CSS("#loginForm")))
+	u.wait("the code field to be gone", `document.querySelector('#code').hidden`)
+	u.loginAs("bob", generated)
+	u.do(chromedp.WaitVisible(chromedp.CSS("#firstForm")))
+	u.do(chromedp.SetValue(chromedp.CSS("#firstPw"), "bobs-own-password"), chromedp.SetValue(chromedp.CSS("#firstPw2"), "bobs-own-password"))
+	u.click("#firstForm button")
+	k = key()
+	u.wait("no way around it", `document.querySelector('#totpCancel').hidden`)
+	if dir := os.Getenv("SHOTS"); dir != "" {
+		u.shot(filepath.Join(dir, "setup.png"))
+	}
+	u.do(chromedp.SetValue(chromedp.CSS("#totpCode"), totpCode(t, k, 0)))
+	u.click("#totpForm .solid")
+	u.do(chromedp.WaitVisible(chromedp.CSS("#paneFiles")))
+	u.click("#tabUsers")
+	u.waitText("#userList", "two-factor on")
+	if dir := os.Getenv("SHOTS"); dir != "" {
+		u.shot(filepath.Join(dir, "users2.png"))
+	}
+	u.clickText("Reset two-factor")
+	u.waitText("#msg", "Two-factor login reset for admin")
+}
+
+func (u *ui) shot(p string) {
+	b, err := chromedp.Run(u.ctx, chromedp.Screenshot(chromedp.CSS("body")))
+	if err != nil {
+		u.t.Fatal(err)
+	}
+	os.WriteFile(p, b, 0o644)
 }
 
 func TestSettingsTab(t *testing.T) {

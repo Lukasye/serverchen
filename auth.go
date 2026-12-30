@@ -21,6 +21,7 @@ const (
 type session struct {
 	user    string
 	expires time.Time
+	newTOTP []byte // secret shown during setup, not confirmed yet
 }
 
 type failure struct {
@@ -90,6 +91,9 @@ type identity struct {
 	name       string
 	session    string // empty when a token was used
 	mustChange bool
+	totp       bool
+	// The user has no second factor although all users must have one. Never set for a token.
+	mustSetUpTOTP bool
 }
 
 // authenticate returns nil if the request has no valid token or session.
@@ -120,7 +124,8 @@ func authenticate(r *http.Request) *identity {
 		delete(sessions, c.Value)
 		return nil
 	}
-	return &identity{name: u.Name, session: c.Value, mustChange: u.MustChange}
+	return &identity{name: u.Name, session: c.Value, mustChange: u.MustChange, totp: u.TOTP != nil,
+		mustSetUpTOTP: requireTOTP && u.TOTP == nil}
 }
 
 // endSessionsLocked logs a user out everywhere, except in the session keep. Caller holds authMu.
@@ -132,11 +137,19 @@ func endSessionsLocked(user, keep string) {
 	}
 }
 
-// login returns a Set-Cookie value on success, "" on a wrong name or password. locked is true while the client is locked out.
-func login(r *http.Request, name, password string) (cookie string, locked bool) {
+var errWrongLogin = herr(401, "wrong user name or password")
+
+// errNeedCode tells the login page to ask for the second factor.
+var errNeedCode = herr(401, "enter the code from your authenticator app")
+
+// login returns a Set-Cookie value.
+func login(r *http.Request, name, password, code string) (cookie string, err error) {
 	checked, locked := checkPassword(r, strings.ToLower(strings.TrimSpace(name)), password)
+	if locked {
+		return "", herr(429, "too many attempts, wait 60 seconds")
+	}
 	if checked == nil {
-		return "", locked
+		return "", errWrongLogin
 	}
 	b := make([]byte, 32)
 	rand.Read(b)
@@ -144,18 +157,31 @@ func login(r *http.Request, name, password string) (cookie string, locked bool) 
 	authMu.Lock()
 	defer authMu.Unlock()
 	// The user may have been removed or reset while the password was being checked.
-	if u := findUser(users, checked.Name); u == nil || !bytes.Equal(u.Hash, checked.Hash) {
-		return "", false
+	u := findUser(users, checked.Name)
+	if u == nil || !bytes.Equal(u.Hash, checked.Hash) {
+		return "", errWrongLogin
+	}
+	if u.TOTP != nil {
+		if code == "" {
+			return "", errNeedCode
+		}
+		ok, locked := checkCodeLocked(u, code)
+		if locked {
+			return "", herr(429, "too many wrong codes, wait 15 minutes")
+		}
+		if !ok {
+			return "", herr(401, "wrong code, or already used")
+		}
 	}
 	pruneLocked()
-	sessions[id] = session{checked.Name, time.Now().Add(sessionTTL)}
+	sessions[id] = session{user: checked.Name, expires: time.Now().Add(sessionTTL)}
 	cookie = fmt.Sprintf("%s=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d", cookieName, id, int(sessionTTL.Seconds()))
 	// Behind a TLS proxy this server sees plain HTTP, but the browser's Origin has the scheme it uses.
 	// Never set Secure for plain HTTP: the browser would drop the cookie, and the login with it.
 	if strings.HasPrefix(r.Header.Get("Origin"), "https://") {
 		cookie += "; Secure"
 	}
-	return cookie, false
+	return cookie, nil
 }
 
 func logout(r *http.Request) string {
