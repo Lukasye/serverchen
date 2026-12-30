@@ -1,6 +1,6 @@
 # serverchen
 
-A tiny static-site host with a password-protected admin page. One Go binary, no database, about 6 MB of RAM at idle,
+A tiny static-site host with an admin page for one or more users. One Go binary, no database, about 6 MB of RAM at idle,
 Docker image under 10 MB. Runs on a Raspberry Pi (`arm64`, `arm/v7`) and on `amd64`.
 
 ![The admin page, showing the Preview tab](docs/screenshot.png)
@@ -8,6 +8,7 @@ Docker image under 10 MB. Runs on a Raspberry Pi (`arm64`, `arm/v7`) and on `amd
 - **Upload** a `.zip` or `.tar.gz` to replace the site or one folder. A failed upload leaves the old site untouched.
 - **Restore** an earlier version of the site with one click.
 - **Preview** the site, **download** it as a `.zip`, and see **visits** without storing IPs or cookies.
+- **Share the work**: everyone gets their own login, and versions show who made each change.
 - **Throttle** requests per visitor IP.
 
 ## Quick start
@@ -19,7 +20,7 @@ mkdir -p site            # your website's files live here
 docker compose up -d
 ```
 
-- Admin: **http://127.0.0.1:9090**
+- Admin: **http://127.0.0.1:9090** (user `admin`, with your `ADMIN_PASSWORD`)
 - Site: **http://localhost:8080**
 
 On Linux, set `PUID` / `PGID` in `.env` to the owner of `./site` (`id -u`, `id -g`).
@@ -33,13 +34,37 @@ Keep *strip top-level folder* ticked if the archive wraps the site in one folder
 
 You can also edit `./site` directly, or use the [admin API](docs/api.md) from scripts.
 
+## Users
+
+Add people in the **Users** tab. Each one gets a generated password and must choose their own at the first login.
+All users have the same rights, including adding and removing users.
+
+Scripts use an API token, which you create in the same tab. A token cannot manage users, passwords or tokens.
+
+`ADMIN_PASSWORD` only creates the user `admin` at the first start. Changing it later has no effect.
+
+### Lost access
+
+There are no recovery codes or emails. Access comes back in one of two ways:
+
+- **Someone else can still log in:** they choose *Reset password* next to your name and send you the new generated
+  password. Your API tokens keep working. Removing and adding you again also works, but deletes your tokens.
+- **Nobody can log in:** whoever runs the server resets `admin`.
+  1. Set `ADMIN_PASSWORD` to a new password and `RESET_ADMIN=1` in `.env`, then run `docker compose up -d`.
+  2. Log in as `admin`. The user is created again if someone had removed it. Other users stay as they are.
+  3. Remove `RESET_ADMIN` from `.env` and run `docker compose up -d` again. Otherwise every start resets the password.
+
+**Upgrading from 1.x:** log in as `admin` with your old password. Scripts that sent the password as a Bearer token need
+an API token now.
+
 ## Configuration
 
 Set these in `.env`:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ADMIN_PASSWORD` | required | Login password, min 8 chars |
+| `ADMIN_PASSWORD` | required | First password of the user `admin`, min 8 chars |
+| `RESET_ADMIN` | | `1` gives `admin` the password from `ADMIN_PASSWORD` again, at every start |
 | `SITE_PORT_HOST` | `8080` | Site port on the host |
 | `SITE_DIR_HOST` | `./site` | Host folder with the website |
 | `SITE_PUBLIC_URL` | | Public site URL, used by the Preview tab |
@@ -63,6 +88,7 @@ The variables above work too, except `SITE_PORT_HOST`, `SITE_DIR_HOST`, `PUID` a
 | `SITE_PUBLIC_PORT` | `SITE_PORT` | Site port the browser uses, for the Preview tab |
 | `STATS_FILE` | | Visit counters; empty keeps them in memory |
 | `SETTINGS_FILE` | | Settings; empty keeps them in memory |
+| `USERS_FILE` | | Users; empty keeps them in memory, so every restart goes back to `ADMIN_PASSWORD` |
 | `VERSIONS_DIR` | | Saved versions; empty turns them off |
 
 </details>
@@ -71,7 +97,8 @@ The variables above work too, except `SITE_PORT_HOST`, `SITE_DIR_HOST`, `PUID` a
 
 - **Keep the admin port private.** It listens on `127.0.0.1` only and has no TLS. For remote access use an SSH tunnel
   (`ssh -L 9090:127.0.0.1:9090 host`) or a TLS reverse proxy.
-- There is one shared password. Anyone who has it can publish any HTML or JS on your site.
+- Any user can publish any HTML or JS on your site, and can remove the other users.
+- `users.json` in the data volume holds salted password hashes (PBKDF2) and token hashes. Keep it private.
 - Five wrong passwords lock an IP out for 60 seconds. Behind a proxy, all clients share one IP for this and for throttling.
 - Everything in the site folder is public, including dotfiles. Don't put secrets there.
 - Uploads cannot write outside the site folder, and the container runs as an unprivileged user.
@@ -85,7 +112,8 @@ Versions are saved only before archive uploads and restores, so they don't repla
 |---|---|
 | Site shows 404 after an upload | Upload again with *strip top-level folder* ticked |
 | Uploads fail on Linux | Set `PUID` / `PGID` to the owner of `./site` |
-| Container exits at start | Set your own `ADMIN_PASSWORD`; the example value is refused. See `docker compose logs` |
+| Container exits at start | Set your own `ADMIN_PASSWORD`; the example value is refused. A damaged `users.json` also stops it. See `docker compose logs` |
+| Nobody can log in | See [Lost access](#lost-access) |
 | `429` in the admin page | Too many wrong passwords. Wait 60 seconds |
 | `429` on the site | Raise or turn off throttling in **Settings** |
 

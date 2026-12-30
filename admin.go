@@ -81,13 +81,14 @@ func adminRoute(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		name, _ := in["username"].(string)
 		pw, _ := in["password"].(string)
-		cookie, locked := login(r, pw)
+		cookie, locked := login(r, name, pw)
 		if locked {
 			return herr(429, "too many attempts, wait 60 seconds")
 		}
 		if cookie == "" {
-			return herr(401, "wrong password")
+			return herr(401, "wrong user name or password")
 		}
 		h.Set("Set-Cookie", cookie)
 		sendJSON(w, 200, map[string]bool{"ok": true})
@@ -97,8 +98,15 @@ func adminRoute(w http.ResponseWriter, r *http.Request) error {
 		sendJSON(w, 200, map[string]bool{"ok": true})
 		return nil
 	}
-	if !isAuthed(r) {
+	who := authenticate(r)
+	if who == nil {
 		return herr(401, "unauthorized")
+	}
+	if who.mustChange && key != "GET /api/me" && key != "POST /api/password" {
+		return herr(403, "choose your own password first")
+	}
+	if handled, err := accountRoute(w, r, who); handled {
+		return err
 	}
 
 	ok := func() error { sendJSON(w, 200, map[string]bool{"ok": true}); return nil }
@@ -189,7 +197,7 @@ func adminRoute(w http.ResponseWriter, r *http.Request) error {
 		return nil
 
 	case "POST /api/versions/restore":
-		if err := restoreVersion(q.Get("id")); err != nil {
+		if err := restoreVersion(q.Get("id"), who.name); err != nil {
 			return err
 		}
 		return ok()
@@ -231,7 +239,7 @@ func adminRoute(w http.ResponseWriter, r *http.Request) error {
 			strip = 1
 		}
 		declared, _ := strconv.ParseInt(q.Get("size"), 10, 64)
-		if err := extractArchive(rel, r.Body, strip, q.Get("name"), declared); err != nil {
+		if err := extractArchive(rel, r.Body, strip, q.Get("name"), declared, who.name); err != nil {
 			return err
 		}
 		return ok()

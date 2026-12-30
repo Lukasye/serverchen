@@ -23,14 +23,11 @@ func main() {
 	if err := loadConfig(); err != nil {
 		fatal(err.Error())
 	}
-	if len(cfg.password) < 8 {
-		fatal("ADMIN_PASSWORD must be set (min 8 chars). See .env.example")
-	}
-	if cfg.password == examplePassword {
-		fatal("ADMIN_PASSWORD is still the example value from .env.example. Choose your own")
-	}
 	if cfg.sitePort == cfg.adminPort {
 		fatal("SITE_PORT and ADMIN_PORT must differ")
+	}
+	if err := loadUsers(); err != nil {
+		fatal(err.Error())
 	}
 	if err := os.MkdirAll(cfg.siteDir, 0o755); err != nil {
 		fatal(err.Error())

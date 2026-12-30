@@ -6,7 +6,8 @@ services:
     # Must own the mounted site dir on the host (Linux: id -u / id -g).
     user: "${PUID:-1000}:${PGID:-1000}"
     environment:
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}   # first start only: creates the user "admin"
+      RESET_ADMIN: ${RESET_ADMIN:-}   # set to 1 for one start to give "admin" the password above again
       SITE_PUBLIC_PORT: ${SITE_PORT_HOST:-8080}   # for the Preview tab
       SITE_PUBLIC_URL: ${SITE_PUBLIC_URL:-}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-}     # empty: 200
@@ -19,7 +20,7 @@ services:
       - "${SITE_PORT_HOST:-8080}:8080"   # site; drop this line if only other containers reach it
     volumes:
       - ${SITE_DIR_HOST:-./site}:/site
-      - stats:/data   # visit counters
+      - stats:/data   # visit counters, settings, users, version history
 
 volumes:
   stats:

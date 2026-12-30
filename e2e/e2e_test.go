@@ -132,7 +132,12 @@ func (u *ui) clickText(text string) {
 
 func (u *ui) login(pw string) {
 	u.t.Helper()
-	u.do(chromedp.SetValue(chromedp.CSS("#password"), pw), chromedp.Click(chromedp.CSS("#loginForm button")))
+	u.loginAs("admin", pw)
+}
+
+func (u *ui) loginAs(user, pw string) {
+	u.t.Helper()
+	u.do(chromedp.SetValue(chromedp.CSS("#username"), user), chromedp.SetValue(chromedp.CSS("#password"), pw), chromedp.Click(chromedp.CSS("#loginForm button")))
 }
 
 // wait polls until the JavaScript expression is true.
@@ -179,7 +184,7 @@ func (u *ui) wantIndex(want string) {
 func TestLoginAndLogout(t *testing.T) {
 	u := open(t)
 	u.login("wrong")
-	u.waitText("#msg", "wrong password")
+	u.waitText("#msg", "wrong user name or password")
 	u.login(password)
 	u.do(chromedp.WaitVisible(chromedp.CSS("#app")))
 	u.do(chromedp.Reload(), chromedp.WaitVisible(chromedp.CSS("#app"))) // the session survives a reload
@@ -226,6 +231,55 @@ func TestUploadPreviewRestore(t *testing.T) {
 	u.waitText("#msg", "Restored")
 	u.wantIndex("<h1>one</h1>")
 	u.waitText("#verList", "before restoring")
+}
+
+func TestUsersTab(t *testing.T) {
+	u := openLoggedIn(t)
+	text := func(sel string) string {
+		t.Helper()
+		s, err := chromedp.Run(u.ctx, chromedp.Evaluate[string](fmt.Sprintf(`document.querySelector(%q).textContent`, sel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	u.click("#tabUsers")
+	u.waitText("#userList", "admin")
+	u.wait("the warning that users are not saved", `!document.querySelector('#usersUnsaved').hidden`)
+	u.do(chromedp.SetValue(chromedp.CSS("#newUser"), "bob"), chromedp.Click(chromedp.CSS("#userForm button")))
+	u.waitText("#msg", "Added bob")
+	u.waitText("#userList", "has not chosen a password yet")
+	generated := text("#userSecret code")
+
+	u.do(chromedp.SetValue(chromedp.CSS("#newToken"), "deploy"), chromedp.Click(chromedp.CSS("#tokenForm button")))
+	u.waitText("#tokenList", "deploy")
+	if s := text("#tokenSecret code"); !strings.HasPrefix(s, "sct_") {
+		t.Errorf("token = %q", s)
+	}
+	u.clickText("Revoke")
+	u.waitText("#tokenList", "(no tokens)")
+
+	// Bob must choose a password before anything else.
+	u.click("#logout")
+	u.do(chromedp.WaitVisible(chromedp.CSS("#loginForm")))
+	u.loginAs("bob", generated)
+	u.do(chromedp.WaitVisible(chromedp.CSS("#firstForm")))
+	u.do(chromedp.SetValue(chromedp.CSS("#firstPw"), "bobs-own-password"), chromedp.SetValue(chromedp.CSS("#firstPw2"), "typo"))
+	u.click("#firstForm button")
+	u.waitText("#msg", "the two new passwords differ")
+	u.do(chromedp.SetValue(chromedp.CSS("#firstPw2"), "bobs-own-password"))
+	u.click("#firstForm button")
+	u.do(chromedp.WaitVisible(chromedp.CSS("#paneFiles")))
+	u.waitText("#whoami", "bob")
+
+	u.click("#tabUsers")
+	u.waitText("#userList", "admin")
+	u.do(chromedp.SetValue(chromedp.CSS("#curPw"), "bobs-own-password"), chromedp.SetValue(chromedp.CSS("#newPw"), "bobs-next-password"),
+		chromedp.SetValue(chromedp.CSS("#newPw2"), "bobs-next-password"))
+	u.click("#pwForm button")
+	u.waitText("#msg", "Password changed")
+	u.clickText("Remove") // the only other user: admin
+	u.waitText("#msg", "Removed admin")
 }
 
 func TestSettingsTab(t *testing.T) {

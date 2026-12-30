@@ -23,6 +23,7 @@ func TestRefusesBadConfig(t *testing.T) {
 		{"ADMIN_PASSWORD=", "ADMIN_PASSWORD must be set"},
 		{"ADMIN_PASSWORD=short", "ADMIN_PASSWORD must be set"},
 		{"ADMIN_PASSWORD=" + string(m[1]), "example value"},
+		{"USERS_FILE=main.go", "USERS_FILE main.go is damaged"},
 		{"ADMIN_PORT=0", "ADMIN_PORT must be 1-65535"},
 		{"SITE_PORT=http", "SITE_PORT must be 1-65535"},
 		{"SITE_PUBLIC_PORT=70000", "SITE_PUBLIC_PORT must be 1-65535"},
