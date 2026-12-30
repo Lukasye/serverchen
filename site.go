@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -58,6 +59,41 @@ func plain(w http.ResponseWriter, status int, body string) {
 	w.Header().Set("Content-Type", "text/plain")
 	w.WriteHeader(status)
 	io.WriteString(w, body)
+}
+
+// A visitor who takes less than sendChunk bytes in stallTimeout is cut off. Otherwise clients that stop
+// reading could hold connections and open files forever. A variable only so that tests can lower it.
+var stallTimeout = time.Minute
+
+const sendChunk = 256 << 10
+
+// steadyWriter gives every chunk of a file its own write deadline, so a large download may take as long
+// as it needs while it makes progress.
+type steadyWriter struct{ http.ResponseWriter }
+
+func (w steadyWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w steadyWriter) ReadFrom(r io.Reader) (total int64, err error) {
+	// sendfile(2) works through one LimitedReader but not two, so take the caller's apart.
+	left := int64(math.MaxInt64)
+	if l, ok := r.(*io.LimitedReader); ok {
+		r, left = l.R, l.N
+		defer func() { l.N -= total }()
+	}
+	rc := http.NewResponseController(w.ResponseWriter)
+	for left > 0 {
+		if err := rc.SetWriteDeadline(time.Now().Add(stallTimeout)); err != nil {
+			return total, err
+		}
+		want := min(left, sendChunk)
+		n, err := io.Copy(w.ResponseWriter, &io.LimitedReader{R: r, N: want})
+		total += n
+		left -= n
+		if err != nil || n < want {
+			return total, err
+		}
+	}
+	return total, nil
 }
 
 func siteHandler(w http.ResponseWriter, r *http.Request) {
@@ -146,6 +182,7 @@ func siteHandler(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	w = steadyWriter{w}
 	if status == http.StatusOK {
 		// ServeContent adds Content-Length, HEAD handling, byte ranges and the If-None-Match check against
 		// the ETag above. Its own date checks stay off because the modtime is zero.
@@ -164,6 +201,7 @@ func siteServer() *http.Server {
 		Addr:              hostPort(cfg.siteHost, cfg.sitePort),
 		Handler:           serve("site", http.HandlerFunc(siteHandler), countStatus),
 		ReadHeaderTimeout: 10 * time.Second,
+		WriteTimeout:      stallTimeout, // steadyWriter extends it while a file is being sent
 		IdleTimeout:       60 * time.Second,
 	}
 }

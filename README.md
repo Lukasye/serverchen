@@ -45,7 +45,7 @@ Set these in `.env`:
 | `SITE_PUBLIC_URL` | | Public site URL, used by the Preview tab |
 | `PUID` / `PGID` | `1000` | Container user; must own the site folder |
 | `MAX_UPLOAD_MB` | `200` | Max size of one upload |
-| `MAX_EXTRACT_MB` | `1024` | Max size of an archive after extraction |
+| `MAX_EXTRACT_MB` | `1024` | Max size of an archive after extraction. It may also hold at most 100,000 files and folders |
 | `LOG_REQUESTS` | | `1` logs every request, with IP |
 
 Throttling and the number of versions to keep (default 5) are in the **Settings** tab.

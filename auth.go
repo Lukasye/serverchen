@@ -112,7 +112,13 @@ func login(r *http.Request, password string) (cookie string, locked bool) {
 	pruneLocked()
 	sessions[id] = time.Now().Add(sessionTTL)
 	authMu.Unlock()
-	return fmt.Sprintf("%s=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d", cookieName, id, int(sessionTTL.Seconds())), false
+	cookie = fmt.Sprintf("%s=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d", cookieName, id, int(sessionTTL.Seconds()))
+	// Behind a TLS proxy this server sees plain HTTP, but the browser's Origin has the scheme it uses.
+	// Never set Secure for plain HTTP: the browser would drop the cookie, and the login with it.
+	if strings.HasPrefix(r.Header.Get("Origin"), "https://") {
+		cookie += "; Secure"
+	}
+	return cookie, false
 }
 
 func logout(r *http.Request) string {
