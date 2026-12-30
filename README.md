@@ -1,7 +1,7 @@
 # serverchen
 
-A tiny static-site host with an admin page for one or more users. One Go binary, no database, about 6 MB of RAM at idle,
-Docker image under 10 MB. Runs on a Raspberry Pi (`arm64`, `arm/v7`) and on `amd64`.
+A tiny static-site host with an admin page for one or more users. One Go binary, no database, about 8 MB of RAM at idle,
+Docker image of about 11 MB. Runs on a Raspberry Pi (`arm64`, `arm/v7`) and on `amd64`.
 
 ![The admin page, showing the Preview tab](docs/screenshot.png)
 
@@ -9,6 +9,7 @@ Docker image under 10 MB. Runs on a Raspberry Pi (`arm64`, `arm/v7`) and on `amd
 - **Restore** an earlier version of the site with one click.
 - **Preview** the site, **download** it as a `.zip`, and see **visits** without storing IPs or cookies.
 - **Share the work**: everyone gets their own login, and versions show who made each change.
+- **Edit with AI**: tell Claude, Gemini or a local Ollama model what to change, review the diff, then accept or drop it. Optional.
 - **Two-factor login** with any authenticator app, optional or required for everyone.
 - **Throttle** requests per visitor IP.
 
@@ -34,6 +35,41 @@ Open the target folder in the **Files** tab and choose *Upload archive*. The arc
 Keep *strip top-level folder* ticked if the archive wraps the site in one folder; untick it if `index.html` is at the top.
 
 You can also edit `./site` directly, or use the [admin API](docs/api.md) from scripts.
+
+## Editing with AI
+
+Choose an AI in **Settings**, then tell it in the **AI** tab what to change:
+
+| | You need | Files that the AI reads go to |
+|---|---|---|
+| Claude | An [API key](https://platform.claude.com/) | Anthropic |
+| Gemini | An [API key](https://aistudio.google.com/) | Google, which may use them to improve its products if the key is on the free tier |
+| Ollama | The address of an [Ollama](https://ollama.com/) server and a model that supports tools | Your own computer |
+
+The AI can list, read, edit, create and delete text files (up to 1 MB each), and nothing else. Its changes are kept outside
+the site until you decide:
+
+- **Preview** shows the site with the changes applied.
+- **Accept** publishes all of them at once, as one version you can restore.
+- **Discard** drops one change, **Reset** drops all of them.
+
+If someone changes the same file on the site in the meantime, *Accept* refuses until you discard that change.
+
+Good to know:
+
+- All users share the AI settings, the chat and the pending changes. With a paid API key, every message costs money; set
+  a spend limit on its account. *New chat* keeps messages cheap, because the whole chat is sent each time.
+- Switching to another AI starts a new chat.
+- Ollama needs a strong computer, and small models often make mistakes. serverchen asks for a context of 32768 tokens; a
+  larger one fits longer files and chats, but needs more memory. Ollama has no password, so do not open its port to the
+  internet. On another computer it must listen on the network: start it there with `OLLAMA_HOST=0.0.0.0`.
+- The preview is sandboxed, so scripts written by the AI cannot reach the admin page. They also cannot use cookies or
+  local storage, and links that a script puts together may not work. Its address is secret and works until you log out.
+- Text in a file can mislead an AI. Read the diff before you accept it.
+- The chat is lost at a restart. Pending changes are not.
+
+Other AI agents and scripts can propose changes with an API token, through the [admin API](docs/api.md). A token cannot
+use the chat or accept changes, but it can still write to the site directly.
 
 ## Users
 
@@ -78,7 +114,7 @@ Set these in `.env`:
 | `MAX_EXTRACT_MB` | `1024` | Max size of an archive after extraction. It may also hold at most 100,000 files and folders |
 | `LOG_REQUESTS` | | `1` logs every request, with IP |
 
-Throttling and the number of versions to keep (default 5) are in the **Settings** tab.
+Throttling and the number of versions to keep (default 5, counted separately for AI changes) are in the **Settings** tab.
 
 <details>
 <summary>Running the binary without Docker</summary>
@@ -95,6 +131,10 @@ The variables above work too, except `SITE_PORT_HOST`, `SITE_DIR_HOST`, `PUID` a
 | `SETTINGS_FILE` | | Settings; empty keeps them in memory |
 | `USERS_FILE` | | Users; empty keeps them in memory, so every restart goes back to `ADMIN_PASSWORD` |
 | `VERSIONS_DIR` | | Saved versions; empty turns them off |
+| `AI_DIR` | | AI settings and changes waiting for review; empty turns the AI tab off. Must not be in `SITE_DIR` |
+| `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Another address for the Claude API, for example of a gateway |
+| `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta/openai` | The same for Gemini |
+| `OLLAMA_URL` | `http://localhost:11434` | Address of Ollama until you enter another in Settings. In Docker the default is `http://host.docker.internal:11434`, the computer that runs the container |
 
 </details>
 
@@ -105,13 +145,14 @@ The variables above work too, except `SITE_PORT_HOST`, `SITE_DIR_HOST`, `PUID` a
 - Any user can publish any HTML or JS on your site, and can remove the other users.
 - `users.json` in the data volume holds salted password hashes (PBKDF2), token hashes and the two-factor secrets, which
   cannot be hashed. Keep it private.
+- `ai/settings.json` in the data volume holds the AI keys in plain text. The admin page never shows them again.
 - Five wrong two-factor codes lock that user's login for 15 minutes. Each code works once.
 - Five wrong passwords lock an IP out for 60 seconds. Behind a proxy, all clients share one IP for this and for throttling.
 - Everything in the site folder is public, including dotfiles. Don't put secrets there.
 - Uploads cannot write outside the site folder, and the container runs as an unprivileged user.
 
 The site has no TLS or compression either; put Caddy, nginx or Traefik in front for those.
-Versions are saved only before archive uploads and restores, so they don't replace backups.
+Versions are saved only before archive uploads, restores and accepted AI changes, so they don't replace backups.
 
 ## Troubleshooting
 

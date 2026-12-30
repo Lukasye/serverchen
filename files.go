@@ -96,7 +96,7 @@ func writeFile(rel string, body io.Reader) error {
 		err = herr(413, "upload too large")
 	}
 	if err == nil {
-		err = os.Rename(tmp, abs)
+		err = exclusive(func() error { return os.Rename(tmp, abs) })
 	}
 	if err != nil {
 		os.Remove(tmp)
@@ -124,10 +124,12 @@ func remove(rel string) error {
 	if abs == root {
 		return herr(400, "refusing to delete site root")
 	}
-	if _, err := os.Lstat(abs); err != nil {
-		return herr(404, "not found")
-	}
-	return os.RemoveAll(abs)
+	return exclusive(func() error {
+		if _, err := os.Lstat(abs); err != nil {
+			return herr(404, "not found")
+		}
+		return os.RemoveAll(abs)
+	})
 }
 
 func openDownload(rel string) (*os.File, os.FileInfo, error) {

@@ -19,6 +19,7 @@
   :focus-visible, .btn:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
 
   td.act { text-align: right; white-space: nowrap; }
+  select { font: inherit; color: inherit; background: var(--paper); padding: .35rem .6rem; border: 1px solid var(--ink); border-radius: 6px; }
   input.text { padding: .35rem .6rem; border: 1px solid var(--ink); border-radius: 6px; }
   code { font-size: 1rem; user-select: all; overflow-wrap: anywhere; }
 
@@ -63,6 +64,21 @@
   #prog { margin: .6rem 0; }
   progress { width: 100%; accent-color: var(--ink); }
   iframe { width: 100%; height: 75vh; border: 1px solid var(--ink); border-radius: 10px; background: var(--paper); }
+  #aiList { margin: .8rem 0; }
+  details { border-bottom: 1px solid var(--line); padding: .5rem 0; }
+  details:last-child { border-bottom: 0; }
+  summary { cursor: pointer; overflow-wrap: anywhere; }
+  summary button { padding: .15rem .6rem; font-size: .85rem; margin-left: .5rem; }
+  .diff { margin: .5rem 0; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .diff div { padding: 0 .4rem 0 1.4rem; text-indent: -1rem; }
+  .diff .add { background: #e3f6e5; }
+  .diff .del { background: #fbe4e4; }
+  .chat { max-height: 50vh; overflow-y: auto; }
+  .chat div { margin: .6rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .chat .user { padding: .5rem .8rem; background: var(--soft); border-radius: 8px; }
+  .chat .tool { margin: .2rem 0; color: var(--mute); font-size: .85rem; }
+  .chat .error { font-weight: 600; }
+  textarea { flex: 1; min-width: 12rem; font: inherit; color: inherit; background: var(--paper); padding: .5rem .6rem; border: 1px solid var(--ink); border-radius: 6px; resize: vertical; }
   .chart { display: flex; align-items: flex-end; gap: 1px; height: 90px; margin: .6rem 0; border-bottom: 1px solid var(--ink); }
   .chart i { flex: 1; background: var(--ink); }
 </style>
@@ -99,6 +115,7 @@
       <div class="top"><strong>serverchen</strong><span><span id="whoami"></span> <button id="logout">Log out</button></span></div>
       <nav class="tabs">
         <button id="tabFiles" class="on">Files</button>
+        <button id="tabAi" hidden>AI</button>
         <button id="tabPreview">Preview</button>
         <button id="tabStatus">Visits</button>
         <button id="tabSettings">Settings</button>
@@ -110,6 +127,41 @@
     <div id="panePreview" hidden>
       <div class="bar"><button id="reload">Reload</button><a id="siteLink" target="_blank" rel="noopener">Open in new tab</a></div>
       <iframe id="frame" title="Site preview" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>
+    </div>
+    <div id="paneAi" hidden>
+      <div class="card">
+        <div class="bar">
+          <b>Chat</b> <span id="chatModel" class="muted grow"></span>
+          <button id="chatNew">New chat</button>
+        </div>
+        <div id="chatLines" class="chat"></div>
+        <div id="chatState" class="muted" role="status"></div>
+        <form id="chatForm" class="bar">
+          <textarea id="chatText" rows="2" placeholder="What should change on the site?" aria-label="Message to the AI"></textarea>
+          <button type="submit" id="chatSend" class="solid">Send</button>
+          <button type="button" id="chatStop" hidden>Stop</button>
+        </form>
+      </div>
+      <div class="card">
+        <div class="bar">
+          <b class="grow">Pending changes</b>
+          <button id="aiPreview">Preview</button>
+          <button id="aiReload">Reload</button>
+          <button id="aiReset">Reset</button>
+          <button id="aiAccept" class="solid">Accept</button>
+        </div>
+        <div class="muted">Nothing here is on the site until you accept it. Reset drops all of it.</div>
+        <div id="aiList"></div>
+      </div>
+      <div id="aiShown" class="card" hidden>
+        <div class="bar">
+          <b class="grow">Preview</b>
+          <a id="aiOpen" target="_blank" rel="noopener">Open in new tab</a>
+          <button id="aiHide">Close</button>
+        </div>
+        <div class="muted bar">The site with the pending changes. Pages cannot save data here, so some scripts may not work.</div>
+        <iframe id="aiFrame" title="Preview of the pending changes" sandbox="allow-scripts allow-forms allow-popups"></iframe>
+      </div>
     </div>
     <div id="paneStatus" hidden>
       <div class="card">
@@ -135,8 +187,30 @@
           <label>Keep the last <input id="keepN" type="number" min="0" step="1" class="num"> old versions (0 = off)</label>
           <button id="keepSave" class="solid">Save</button>
         </div>
-        <div class="muted">The whole site is saved before each archive upload and each restore. Lowering the number deletes the oldest versions.</div>
+        <div class="muted">The whole site is saved before each archive upload, each restore and each accepted AI change. Versions from AI changes are counted separately. Lowering the number deletes the oldest versions.</div>
         <table id="verList"></table>
+      </div>
+      <div class="card" id="aiSettings" hidden>
+        <div class="bar"><b>AI</b> <span id="aiKeyState" class="muted"></span></div>
+        <form id="aiForm">
+          <div class="bar">
+            <select id="aiProvider" aria-label="AI provider">
+              <option value="claude">Claude</option>
+              <option value="gemini">Gemini</option>
+              <option value="ollama">Ollama</option>
+            </select>
+            <input id="aiKey" type="password" class="text" aria-label="API key" autocomplete="off">
+            <input id="aiUrl" class="text" aria-label="Address of Ollama" autocomplete="off" spellcheck="false">
+            <input id="aiModel" class="text" list="aiModels" aria-label="Model" autocomplete="off" autocapitalize="none" spellcheck="false">
+            <datalist id="aiModels"></datalist>
+            <label id="aiContextBox">context <input id="aiContext" type="number" min="8192" step="1" class="num"> tokens</label>
+          </div>
+          <div class="muted" id="aiAbout"></div>
+          <div class="bar">
+            <button type="submit" class="solid">Save</button>
+            <button type="button" id="aiKeyRemove">Remove key</button>
+          </div>
+        </form>
       </div>
     </div>
     <div id="paneUsers" hidden>
@@ -386,15 +460,17 @@ function tab(name) {
   var pv = name === 'preview';
   var se = name === 'settings';
   var us = name === 'users';
-  var other = st || pv || se || us;
+  var ai = name === 'ai';
+  var other = st || pv || se || us || ai;
   hideSecrets();
-  $('paneStatus').hidden = !st; $('panePreview').hidden = !pv; $('paneSettings').hidden = !se; $('paneUsers').hidden = !us; $('paneFiles').hidden = other;
-  $('tabStatus').className = st ? 'on' : ''; $('tabPreview').className = pv ? 'on' : ''; $('tabSettings').className = se ? 'on' : ''; $('tabUsers').className = us ? 'on' : '';
+  $('paneStatus').hidden = !st; $('panePreview').hidden = !pv; $('paneSettings').hidden = !se; $('paneUsers').hidden = !us; $('paneAi').hidden = !ai; $('paneFiles').hidden = other;
+  $('tabStatus').className = st ? 'on' : ''; $('tabPreview').className = pv ? 'on' : ''; $('tabSettings').className = se ? 'on' : ''; $('tabUsers').className = us ? 'on' : ''; $('tabAi').className = ai ? 'on' : '';
   $('tabFiles').className = other ? '' : 'on';
-  document.body.className = pv ? 'wide' : '';
+  document.body.className = pv || ai ? 'wide' : '';
   if (pv) loadPreview();
-  if (se) loadSettings();
+  if (se) { loadSettings(); if (!$('tabAi').hidden) loadAiSettings().catch(fail); }
   if (us) loadUsers().catch(fail);
+  if (ai) Promise.all([loadAi(), loadChat()]).catch(fail);
   clearInterval(statusTimer);
   if (st) { loadStats(); statusTimer = setInterval(loadStats, 30000); }
 }
@@ -403,6 +479,7 @@ $('tabStatus').onclick = function () { tab('status'); };
 $('tabPreview').onclick = function () { tab('preview'); };
 $('tabSettings').onclick = function () { tab('settings'); };
 $('tabUsers').onclick = function () { tab('users'); };
+$('tabAi').onclick = function () { tab('ai'); };
 $('reload').onclick = loadPreview;
 $('zip').onclick = zipDownload;
 
@@ -429,7 +506,8 @@ function loadSettings() {
       a.textContent = when(v.time); a.title = new Date(v.time).toISOString();
       var b = document.createElement('td');
       b.className = 'muted';
-      b.textContent = (v.reason === 'restore' ? 'before restoring ' : 'before uploading ') + (v.file || (v.reason === 'restore' ? 'a version' : 'an archive'));
+      if (v.reason === 'ai') b.textContent = 'before AI changes to ' + (v.file || 'the site');
+      else b.textContent = (v.reason === 'restore' ? 'before restoring ' : 'before uploading ') + (v.file || (v.reason === 'restore' ? 'a version' : 'an archive'));
       if (v.reason === 'upload' && v.archiveSize) b.textContent += ' (' + fmt(v.archiveSize) + ')';
       if (v.user) b.textContent += ' by ' + v.user;
       var c = document.createElement('td');
@@ -493,6 +571,245 @@ function row(table, name, note, buttons) {
   tr.appendChild(a); tr.appendChild(b); tr.appendChild(c);
   table.appendChild(tr);
 }
+
+var ai = null; // the pending changes on screen; Accept publishes exactly these
+function loadAi() {
+  $('aiAccept').disabled = true;
+  return api('GET', '/api/ai').then(function (d) {
+    ai = d;
+    $('aiList').textContent = '';
+    d.changes.forEach(function (c) { $('aiList').appendChild(aiChange(c, d.changes.length <= 10)); });
+    if (!d.changes.length) $('aiList').textContent = 'No pending changes.';
+    $('aiAccept').disabled = sending || !d.changes.length || d.changes.some(function (c) { return c.conflict; });
+    $('aiPreview').disabled = !d.changes.length;
+    if (!d.changes.length) hidePreview();
+    else if (!$('aiShown').hidden && previewRev !== d.rev) return showPreview();
+  });
+}
+var previewRev = ''; // the changes that the preview shows
+function hidePreview() { $('aiShown').hidden = true; $('aiFrame').removeAttribute('src'); }
+// showPreview opens the home page, or the first changed page if the home page stays the same.
+function showPreview() {
+  var rev = ai.rev;
+  var pages = ai.changes.filter(function (c) { return c.action !== 'delete' && /\.html$/i.test(c.path); }).map(function (c) { return c.path; });
+  var page = !pages.length || pages.indexOf('index.html') >= 0 ? '' : pages[0].split('/').map(encodeURIComponent).join('/');
+  return api('POST', '/api/ai/preview').then(function (d) {
+    previewRev = rev;
+    $('aiOpen').href = d.url + page;
+    $('aiFrame').src = d.url + page;
+    $('aiShown').hidden = false;
+  });
+}
+$('aiPreview').onclick = function () {
+  showPreview().then(function () { $('aiShown').scrollIntoView({ behavior: 'smooth' }); }).catch(fail);
+};
+$('aiHide').onclick = hidePreview;
+function aiChange(c, open) {
+  var box = document.createElement('details');
+  var head = document.createElement('summary');
+  var name = document.createElement('b');
+  name.textContent = c.path;
+  var note = document.createElement('span');
+  note.className = 'muted';
+  note.textContent = ' ' + { create: 'new file', edit: 'edited', delete: 'deleted' }[c.action] + ', ' + when(c.time).slice(0, 16) + ' by ' + c.user;
+  var drop = document.createElement('button');
+  drop.textContent = 'Discard';
+  drop.onclick = function (ev) {
+    ev.preventDefault(); // do not toggle the diff
+    if (confirm('Drop the pending change to ' + c.path + '?')) aiAction(api('POST', '/api/ai/reset?path=' + q(c.path)), 'Discarded ' + c.path);
+  };
+  head.appendChild(name); head.appendChild(note); head.appendChild(drop);
+  box.appendChild(head);
+  if (c.conflict) {
+    var warn = document.createElement('div');
+    warn.textContent = 'This file changed on the site in the meantime. Discard this change to accept the others.';
+    box.appendChild(warn);
+  }
+  var body = document.createElement('div');
+  body.className = 'diff';
+  box.appendChild(body);
+  var loaded = false;
+  box.ontoggle = function () {
+    if (!box.open || loaded) return;
+    loaded = true;
+    api('GET', '/api/ai/diff?path=' + q(c.path)).then(function (d) { drawDiff(body, d); })
+      .catch(function (e) { loaded = false; body.textContent = e.message; });
+  };
+  box.open = open || c.conflict;
+  return box;
+}
+function drawDiff(body, d) {
+  function line(cls, text) {
+    var div = document.createElement('div');
+    div.className = cls; div.textContent = text;
+    body.appendChild(div);
+  }
+  if (!d.text) line('muted', "The site's file is not text, so there is nothing to compare.");
+  else if (!d.hunks.length) line('muted', '(empty file)');
+  d.hunks.forEach(function (h) {
+    line('muted', 'Line ' + h.newStart);
+    h.lines.forEach(function (l) {
+      // A changed line ending would be invisible otherwise.
+      line({ '+': 'add', '-': 'del', '\\': 'muted' }[l.op] || '', l.op + ' ' + l.text.replace(/\r/g, '\u240d'));
+    });
+  });
+}
+function aiAction(request, okText) {
+  show('Working...');
+  return request.then(loadAi).then(function () { show(okText); })
+    .catch(function (e) { return loadAi().catch(function () {}).then(function () { fail(e); }); });
+}
+$('aiReload').onclick = function () { show(''); loadAi().catch(fail); };
+$('aiReset').onclick = function () {
+  if (confirm('Drop all pending changes? This cannot be undone.')) aiAction(api('POST', '/api/ai/reset'), 'All pending changes dropped');
+};
+$('aiAccept').onclick = function () {
+  var n = ai.changes.length;
+  var undo = ai.canUndo ? 'The current site is saved as a version first.' : 'Version history is off, so this cannot be undone.';
+  if (!confirm('Publish ' + n + (n === 1 ? ' change' : ' changes') + ' to the site? ' + undo)) return;
+  aiAction(api('POST', '/api/ai/accept?rev=' + q(ai.rev)).then(function () { return go('').catch(function () {}); }), 'The changes are live');
+};
+
+var aiSettings = null;
+var aiProviders = {
+  claude: { name: 'Claude', models: ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'],
+    about: 'Everyone who logs in here uses this API key, and its account pays. The files that the AI reads are sent to Anthropic.' },
+  gemini: { name: 'Gemini', models: ['gemini-4-hydrogen', 'gemini-helium', 'gemini-4-carbon'],
+    about: 'Everyone who logs in here uses this API key. The files that the AI reads are sent to Google, which may use them to improve its products if the key is on the free tier.' },
+  ollama: { name: 'Ollama', models: [],
+    about: 'Runs on your own computer, so nothing leaves it. The model must support tools. Small models often make mistakes. A larger context fits longer files and chats, but needs more memory.' }
+};
+// showProvider fills the form with the saved settings of the chosen provider.
+function showProvider() {
+  var id = $('aiProvider').value;
+  var p = aiProviders[id];
+  var s = aiSettings[id];
+  var local = id === 'ollama';
+  $('aiKey').hidden = local;
+  $('aiUrl').hidden = $('aiContextBox').hidden = !local;
+  $('aiKey').value = '';
+  $('aiKey').placeholder = s.keySet ? 'New API key' : p.name + ' API key';
+  $('aiKeyRemove').hidden = !s.keySet;
+  $('aiModel').value = s.model;
+  $('aiModel').placeholder = s.defaultModel || 'Model';
+  $('aiUrl').value = s.url || '';
+  $('aiContext').value = s.context || '';
+  $('aiAbout').textContent = p.about;
+  $('aiModels').textContent = '';
+  p.models.forEach(function (m) { var o = document.createElement('option'); o.value = m; $('aiModels').appendChild(o); });
+}
+function showAiSettings(s) {
+  aiSettings = s;
+  $('aiSettings').hidden = false;
+  $('aiKeyState').textContent = s.ready ? 'using ' + aiProviders[s.provider].name + ', ' + s[s.provider].model : 'not set up';
+  $('aiProvider').value = s.provider;
+  showProvider();
+}
+function loadAiSettings() { return api('GET', '/api/ai/settings').then(showAiSettings); }
+function saveAiSettings(body, okText) {
+  if (body.provider !== aiSettings.provider && !confirm('Switch to ' + aiProviders[body.provider].name + '? This starts a new chat.')) return;
+  api('PUT', '/api/ai/settings', body).then(function (s) { showAiSettings(s); show(okText); }).catch(fail);
+}
+$('aiProvider').onchange = showProvider;
+$('aiForm').onsubmit = function (ev) {
+  ev.preventDefault();
+  var body = { provider: $('aiProvider').value, model: $('aiModel').value };
+  if (body.provider === 'ollama') { body.url = $('aiUrl').value; body.context = Number($('aiContext').value); }
+  else if ($('aiKey').value) body.key = $('aiKey').value;
+  saveAiSettings(body, 'AI settings saved');
+};
+$('aiKeyRemove').onclick = function () {
+  if (confirm('Remove the API key? The AI cannot be used with this provider until there is a new one.')) saveAiSettings({ provider: $('aiProvider').value, key: '' }, 'API key removed');
+};
+
+var sending = false; // this page waits for an answer of the AI
+var chatTimer = null;
+function chatBusy(on, text) {
+  $('chatSend').hidden = on;
+  $('chatStop').hidden = !on;
+  $('chatNew').disabled = on;
+  $('chatState').textContent = text;
+}
+function chatLine(l) {
+  var box = $('chatLines');
+  var last = box.lastElementChild;
+  var atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  if (l.kind === 'ai' && last && last.className === 'ai') last.textContent += l.text;
+  else {
+    var div = document.createElement('div');
+    div.className = l.kind;
+    div.textContent = l.user && l.user !== me.name ? l.user + ': ' + l.text : l.text;
+    box.appendChild(div);
+  }
+  if (atEnd || l.kind === 'user') box.scrollTop = box.scrollHeight;
+}
+function loadChat() {
+  clearTimeout(chatTimer);
+  if (sending) return Promise.resolve();
+  return Promise.all([api('GET', '/api/ai/chat'), api('GET', '/api/ai/settings')]).then(function (r) {
+    if (sending) return;
+    $('chatLines').textContent = '';
+    r[0].lines.forEach(chatLine);
+    $('chatLines').scrollTop = $('chatLines').scrollHeight;
+    var s = r[1];
+    $('chatSend').disabled = !s.ready;
+    $('chatModel').textContent = s.ready ? aiProviders[s.provider].name + ', ' + s[s.provider].model : '';
+    chatBusy(r[0].busy, r[0].busy ? 'The AI is working...' : s.ready ? '' : 'Set up the AI in Settings to use the chat.');
+    // Someone else's message, or one from before a reload: look again until it is answered.
+    if (r[0].busy) chatTimer = setTimeout(function () { if (!$('paneAi').hidden) Promise.all([loadChat(), loadAi()]).catch(fail); }, 3000);
+  });
+}
+function sendChat(text) {
+  sending = true;
+  show('');
+  chatLine({ kind: 'user', text: text });
+  chatBusy(true, 'The AI is working...');
+  $('aiAccept').disabled = true;
+  var summary = '';
+  function event(l) {
+    if (l.kind === 'done') { summary = l.text; return; }
+    chatLine(l);
+    if (l.kind === 'tool' && !/^(Read|List)/.test(l.text)) loadAi().catch(function () {});
+  }
+  return fetch('/api/ai/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: text }) }).then(function (r) {
+    if (r.status === 401) view('loginForm');
+    if (!r.ok) return r.json().then(function (d) { $('chatText').value = text; throw new Error(d.error); });
+    var reader = r.body.getReader();
+    var decoder = new TextDecoder();
+    var buf = '';
+    function read() {
+      return reader.read().then(function (x) {
+        if (x.done) return;
+        buf += decoder.decode(x.value, { stream: true });
+        var parts = buf.split('\n\n');
+        buf = parts.pop();
+        parts.forEach(function (p) { if (p.indexOf('data: ') === 0) event(JSON.parse(p.slice(6))); });
+        return read();
+      });
+    }
+    return read();
+  }).catch(function (e) { chatLine({ kind: 'error', text: e.message }); }).then(function () {
+    sending = false;
+    chatBusy(false, summary);
+    return loadAi();
+  }).catch(fail);
+}
+$('chatForm').onsubmit = function (ev) {
+  ev.preventDefault();
+  var text = $('chatText').value.trim();
+  if (!text || sending || $('chatSend').disabled || $('chatSend').hidden) return;
+  $('chatText').value = '';
+  sendChat(text);
+};
+$('chatText').onkeydown = function (ev) {
+  // Enter also confirms a word in input methods for Chinese, Japanese and so on.
+  if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); $('chatForm').requestSubmit(); }
+};
+$('chatStop').onclick = function () { api('POST', '/api/ai/chat/stop').catch(fail); };
+$('chatNew').onclick = function () {
+  if ($('chatLines').firstChild && !confirm('Start a new chat? The AI forgets this one. Pending changes stay.')) return;
+  api('DELETE', '/api/ai/chat').then(loadChat).catch(fail);
+};
 
 var me = null;
 function day(ms) { return when(ms).slice(0, 10); }
@@ -615,7 +932,9 @@ function start() {
   });
 }
 function openApp() {
-  return api('GET', '/api/info').then(function (i) {
+  return Promise.all([api('GET', '/api/info'), api('GET', '/api/ai').catch(function () { return { available: true }; })]).then(function (r) {
+    var i = r[0];
+    $('tabAi').hidden = !r[1].available;
     $('info').textContent = 'Site on port ' + i.sitePort + ' - content dir ' + i.siteDir;
     siteUrl = i.publicUrl || location.protocol + '//' + location.hostname + ':' + i.sitePort + '/';
     $('siteLink').href = siteUrl;

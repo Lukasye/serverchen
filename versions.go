@@ -18,14 +18,14 @@ import (
 	"time"
 )
 
-// Version history: a .tar.gz snapshot of the whole site, taken just before an archive upload
-// replaces its content. Only the newest keepVersions snapshots are kept.
+// Version history: a .tar.gz snapshot of the whole site, taken just before an archive upload,
+// a restore or accepted AI changes replace its content. Only the newest keepVersions snapshots are kept.
 type Version struct {
 	ID          string `json:"id"`
 	Time        int64  `json:"time"`        // ms since the epoch
-	Reason      string `json:"reason"`      // what replaced the site right after: upload | restore
+	Reason      string `json:"reason"`      // what replaced the site right after: upload | restore | ai
 	Size        int64  `json:"size"`        // the stored .tgz
-	File        string `json:"file"`        // the uploaded archive that replaced it, or the version id for a restore
+	File        string `json:"file"`        // the uploaded archive that replaced it, the version id for a restore, or what the AI changed
 	ArchiveSize int64  `json:"archiveSize"` // size of that uploaded archive in bytes
 	SiteBytes   int64  `json:"siteBytes"`   // total size of the saved site's files, uncompressed
 	Files       int    `json:"files"`       // number of files in it
@@ -48,11 +48,11 @@ type notes struct {
 	User        string `json:"user"`
 }
 
-var versionID = regexp.MustCompile(`^(\d{13})-(upload|restore)$`)
+var versionID = regexp.MustCompile(`^(\d{13})-(upload|restore|ai)$`)
 
 var siteMu sync.Mutex
 
-// exclusive runs site-wide replacements (the upload swap) one at a time.
+// exclusive runs changes to the site one at a time.
 func exclusive(fn func() error) error {
 	siteMu.Lock()
 	defer siteMu.Unlock()
@@ -89,11 +89,14 @@ func listVersions() []Version {
 	return out
 }
 
-// pruneVersions deletes the oldest snapshots beyond keepVersions.
+// pruneVersions deletes the oldest snapshots beyond keepVersions. Those from AI changes count separately:
+// a few small edits must not push out the versions from before the last uploads.
 func pruneVersions() {
 	keep := getSettings().KeepVersions
-	if vs := listVersions(); len(vs) > keep {
-		for _, v := range vs[keep:] {
+	seen := map[bool]int{}
+	for _, v := range listVersions() {
+		ai := v.Reason == "ai"
+		if seen[ai]++; seen[ai] > keep {
 			os.Remove(filepath.Join(cfg.versionsDir, v.ID+".tgz"))
 			os.Remove(filepath.Join(cfg.versionsDir, v.ID+".json"))
 		}

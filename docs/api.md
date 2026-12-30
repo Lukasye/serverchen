@@ -34,8 +34,22 @@ Authenticate with the login session cookie, or with an API token: `Authorization
 | GET | `/api/stats` | Page views and 2xx/3xx/4xx/5xx responses per hour for the last 7 days |
 | GET | `/api/settings` | `{throttle: {enabled, perMinute}, keepVersions, versionsAvailable, ...}` |
 | PUT | `/api/settings` | JSON with any of `throttle.enabled`, `throttle.perMinute` (1-100000), `keepVersions` (0-100); returns the new settings. Lowering `keepVersions` deletes the oldest versions |
-| GET | `/api/versions` | `{versions: [{id, time, reason, file, archiveSize, siteBytes, files, user, size}]}`, newest first. `reason` is what replaced the site (`upload` or `restore`), `file` the uploaded archive's name (or the restored version's id), `archiveSize` its bytes, `siteBytes` and `files` the saved site's uncompressed size and file count, `user` who uploaded or restored, `size` the stored `.tgz`. Files are `VERSIONS_DIR/<id>.tgz` with notes in `<id>.json` |
+| GET | `/api/versions` | `{versions: [{id, time, reason, file, archiveSize, siteBytes, files, user, size}]}`, newest first. `reason` is what replaced the site (`upload`, `restore` or `ai`), `file` the uploaded archive's name (or the restored version's id, or the file that the AI changed, or their number), `archiveSize` its bytes, `siteBytes` and `files` the saved site's uncompressed size and file count, `user` who uploaded, restored or accepted, `size` the stored `.tgz`. Files are `VERSIONS_DIR/<id>.tgz` with notes in `<id>.json` |
 | POST | `/api/versions/restore?id=` | Replace the whole site with that version; the current site is saved as a new version first |
+| GET | `/api/ai` | Changes waiting for review: `{available, changes: [{path, action, user, time, conflict}], rev, canUndo}`. `action` is `create`, `edit` or `delete`. `conflict` is true if the site's file changed since. `available` is false when `AI_DIR` is not set; all requests below then get 409 |
+| GET | `/api/ai/diff?path=` | `{hunks: [{oldStart, newStart, lines: [{op, text}]}], text}` for one change. `text` is false if the site's file is not text or over 1 MB |
+| GET | `/api/ai/file?path=` | A text file as it would be after accepting; unchanged files come from the site |
+| POST | `/api/ai/preview` | *Login only.* `{url}`: a path on the admin port that shows the site with all changes applied. It needs no cookie, so keep it secret; it works until this login ends |
+| PUT | `/api/ai/file?path=` | Propose the request body as the new content of `path`: UTF-8 text, 1 MB at most. Up to 200 files can wait at once |
+| DELETE | `/api/ai/file?path=` | Propose to delete a file |
+| POST | `/api/ai/reset[?path=]` | Drop the change of one file, or all changes without `path` |
+| POST | `/api/ai/accept?rev=` | *Login only.* Publish all changes, after saving the site as a version. `rev` is the one from `/api/ai` that you reviewed; refused with 409 if the changes are different now, or if one has a conflict. Both `reset` and `accept` get 409 while the AI is working |
+| GET | `/api/ai/settings` | *Login only.* `{provider, ready, claude: {keySet, model, defaultModel}, gemini: {...}, ollama: {url, model, context}}`. `provider` is the one in use: `claude`, `gemini` or `ollama`. `ready` is false while something is missing to use it. API keys are never returned |
+| PUT | `/api/ai/settings` | *Login only.* JSON with any of `provider` and its settings: `key` (empty removes it) and `model` for Claude and Gemini; `url`, `model` and `context` (tokens) for Ollama. An empty `model` or `url` means the default. Another provider starts a new chat; 409 while the AI is working |
+| GET | `/api/ai/chat` | *Login only.* `{lines: [{kind, text, user}], busy}`. `kind` is `user`, `ai`, `tool` or `error` |
+| POST | `/api/ai/chat` | *Login only.* `{"message": "..."}` lets the AI work. Answers with server-sent events, each a line as above; `ai` text comes in pieces, and a last `done` has the token count. Closing the connection stops the AI. 409 if it is already working |
+| POST | `/api/ai/chat/stop` | *Login only.* Stops the AI. Changes made so far stay pending |
+| DELETE | `/api/ai/chat` | *Login only.* Starts a new chat |
 
 ```sh
 P=http://127.0.0.1:9090; H="Authorization: Bearer $SERVERCHEN_TOKEN"

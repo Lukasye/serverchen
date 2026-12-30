@@ -8,15 +8,18 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
-func readJSON(r *http.Request) (map[string]any, error) {
-	b, err := io.ReadAll(io.LimitReader(r.Body, 4097))
+func readJSON(r *http.Request) (map[string]any, error) { return readJSONUpTo(r, 4096) }
+
+func readJSONUpTo(r *http.Request, limit int) (map[string]any, error) {
+	b, err := io.ReadAll(io.LimitReader(r.Body, int64(limit)+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(b) > 4096 {
+	if len(b) > limit {
 		return nil, herr(413, "body too large")
 	}
 	out := map[string]any{}
@@ -58,6 +61,10 @@ func adminRoute(w http.ResponseWriter, r *http.Request) error {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "no-referrer")
+
+	if strings.HasPrefix(r.URL.Path, previewPrefix) {
+		return previewHandler(w, r)
+	}
 
 	// Cookies are shared across ports of one host, so the site on :8080 could otherwise
 	// make the browser send authenticated requests to the admin port. Same-origin only.
@@ -111,6 +118,9 @@ func adminRoute(w http.ResponseWriter, r *http.Request) error {
 		return herr(403, "two-factor login is now required, reload the page to set it up")
 	}
 	if handled, err := accountRoute(w, r, who); handled {
+		return err
+	}
+	if handled, err := draftRoute(w, r, who); handled {
 		return err
 	}
 

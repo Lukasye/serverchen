@@ -92,6 +92,7 @@ func newServer(t *testing.T, env ...string) *server {
 		fmt.Sprintf("ADMIN_PORT=%d", adminPort), fmt.Sprintf("SITE_PORT=%d", sitePort),
 		"MAX_EXTRACT_MB=1", "VERSIONS_DIR=" + filepath.Join(root, "versions"),
 		"USERS_FILE=" + filepath.Join(root, "data", "users.json"),
+		"AI_DIR=" + filepath.Join(root, "data", "ai"),
 	}, env...)
 	s.start()
 	t.Cleanup(func() {
