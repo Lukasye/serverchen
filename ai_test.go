@@ -242,7 +242,7 @@ func TestChatErrors(t *testing.T) {
 		{"m1", "ai: ok"},
 		{"m2", "error: Claude does not accept the API key, check it in Settings"},
 		{"m3", "error: Claude: no such model"},
-		{"m4", "error: the connection to Claude was cut off"},
+		{"m4", "error: the connection to the AI was cut off, try again"},
 		{"m5", "error: the answer got too long and was cut off. Ask for smaller steps"},
 		{"m6 declined", "error: Claude declined this request."},
 		{"m7", "ai: fine"},
@@ -316,7 +316,7 @@ func TestAISettings(t *testing.T) {
 	f := newFakeClaude(t, func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, elsewhere.URL, 307) })
 	s, cookie := newAIServer(t, f)
 	settings := s.admin + "/api/ai/settings"
-	if r := s.do("GET", settings, "", cookie); r.body != `{"defaultModel":"claude-opus-5-6","keySet":true,"model":"claude-opus-5-6"}` {
+	if r := s.do("GET", settings, "", cookie); !strings.Contains(r.body, `"claude":{"defaultModel":"claude-opus-5-6","keySet":true,"model":"claude-opus-5-6"}`) || strings.Contains(r.body, "sk-test") {
 		t.Errorf("settings = %s", r.body)
 	}
 	if info, err := os.Stat(filepath.Join(s.root, "data", "ai", "settings.json")); err != nil || info.Mode().Perm() != 0o600 {
@@ -325,7 +325,8 @@ func TestAISettings(t *testing.T) {
 	if got := s.chat(cookie, "hi"); got != "error: Claude answered with HTTP 307" {
 		t.Errorf("chat = %q", got)
 	}
-	for _, body := range []string{`{"key":"two words"}`, `{"key":5}`, `{"model":"a b"}`} {
+	for _, body := range []string{`{"key":"two words"}`, `{"key":5}`, `{"model":"a b"}`, `{"provider":"other"}`,
+		`{"provider":"ollama","url":"ftp://x"}`, `{"provider":"ollama","url":"http://u:p@x"}`, `{"provider":"ollama","context":5}`} {
 		wantStatus(t, s.do("PUT", settings, body, cookie), 400)
 	}
 	// Changing the model keeps the key; resetting the draft keeps both.
@@ -345,17 +346,17 @@ func TestAISettings(t *testing.T) {
 func TestExcerpt(t *testing.T) {
 	line := strings.Repeat("x", 999) + "\n"
 	text := strings.Repeat(line, 250)
-	got, err := excerpt(text, 1)
+	got, err := excerpt(text, 1, maxAIRead)
 	if err != nil || !strings.HasSuffix(got, "(cut off; the file has 250 lines, continue with first_line 103)") {
 		t.Errorf("ends with %q, %v", got[max(0, len(got)-100):], err)
 	}
-	if got, err := excerpt(text, 249); err != nil || got != line+line {
+	if got, err := excerpt(text, 249, maxAIRead); err != nil || got != line+line {
 		t.Errorf("last lines: %d bytes, %v", len(got), err)
 	}
-	if _, err := excerpt(text, 251); err == nil {
+	if _, err := excerpt(text, 251, maxAIRead); err == nil {
 		t.Error("no error past the end")
 	}
-	if got, _ := excerpt(strings.Repeat("ü", maxAIRead), 1); !strings.Contains(got, "line 1 is too long") || !isText([]byte(got)) {
+	if got, _ := excerpt(strings.Repeat("ü", maxAIRead), 1, maxAIRead); !strings.Contains(got, "line 1 is too long") || !isText([]byte(got)) {
 		t.Error("a huge line is not cut properly")
 	}
 }

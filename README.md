@@ -9,7 +9,7 @@ Docker image under 10 MB. Runs on a Raspberry Pi (`arm64`, `arm/v7`) and on `amd
 - **Restore** an earlier version of the site with one click.
 - **Preview** the site, **download** it as a `.zip`, and see **visits** without storing IPs or cookies.
 - **Share the work**: everyone gets their own login, and versions show who made each change.
-- **Edit with AI**: tell Claude what to change, review the diff, then accept or drop it. Optional, with your own API key.
+- **Edit with AI**: tell Claude, Gemini or a local Ollama model what to change, review the diff, then accept or drop it. Optional.
 - **Two-factor login** with any authenticator app, optional or required for everyone.
 - **Throttle** requests per visitor IP.
 
@@ -38,9 +38,16 @@ You can also edit `./site` directly, or use the [admin API](docs/api.md) from sc
 
 ## Editing with AI
 
-Enter a [Claude API key](https://platform.claude.com/) in **Settings**, then tell Claude in the **AI** tab what to change. It
-can list, read, edit, create and delete text files (up to 1 MB each), and nothing else. Its changes are kept outside the
-site until you decide:
+Choose an AI in **Settings**, then tell it in the **AI** tab what to change:
+
+| | You need | Files that the AI reads go to |
+|---|---|---|
+| Claude | An [API key](https://platform.claude.com/) | Anthropic |
+| Gemini | An [API key](https://aistudio.google.com/) | Google, which may use them to improve its products if the key is on the free tier |
+| Ollama | The address of an [Ollama](https://ollama.com/) server and a model that supports tools | Your own computer |
+
+The AI can list, read, edit, create and delete text files (up to 1 MB each), and nothing else. Its changes are kept outside
+the site until you decide:
 
 - **Accept** publishes all of them at once, as one version you can restore.
 - **Discard** drops one change, **Reset** drops all of them.
@@ -49,9 +56,12 @@ If someone changes the same file on the site in the meantime, *Accept* refuses u
 
 Good to know:
 
-- All users share the API key, the chat and the pending changes. Every message costs money on the key's account; set a
-  spend limit there. *New chat* keeps messages cheap, because the whole chat is sent each time.
-- The files that Claude reads are sent to Anthropic.
+- All users share the AI settings, the chat and the pending changes. With a paid API key, every message costs money; set
+  a spend limit on its account. *New chat* keeps messages cheap, because the whole chat is sent each time.
+- Switching to another AI starts a new chat.
+- Ollama needs a strong computer, and small models often make mistakes. serverchen asks for a context of 32768 tokens; a
+  larger one fits longer files and chats, but needs more memory. Ollama has no password, so do not open its port to the
+  internet. On another computer it must listen on the network: start it there with `OLLAMA_HOST=0.0.0.0`.
 - Text in a file can mislead an AI. Read the diff before you accept it.
 - The chat is lost at a restart. Pending changes are not.
 
@@ -120,6 +130,8 @@ The variables above work too, except `SITE_PORT_HOST`, `SITE_DIR_HOST`, `PUID` a
 | `VERSIONS_DIR` | | Saved versions; empty turns them off |
 | `AI_DIR` | | AI settings and changes waiting for review; empty turns the AI tab off. Must not be in `SITE_DIR` |
 | `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Another address for the Claude API, for example of a gateway |
+| `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta/openai` | The same for Gemini |
+| `OLLAMA_URL` | `http://localhost:11434` | Address of Ollama until you enter another in Settings. In Docker the default is `http://host.docker.internal:11434`, the computer that runs the container |
 
 </details>
 
@@ -130,7 +142,7 @@ The variables above work too, except `SITE_PORT_HOST`, `SITE_DIR_HOST`, `PUID` a
 - Any user can publish any HTML or JS on your site, and can remove the other users.
 - `users.json` in the data volume holds salted password hashes (PBKDF2), token hashes and the two-factor secrets, which
   cannot be hashed. Keep it private.
-- `ai/settings.json` in the data volume holds the Claude API key in plain text. The admin page never shows it again.
+- `ai/settings.json` in the data volume holds the AI keys in plain text. The admin page never shows them again.
 - Five wrong two-factor codes lock that user's login for 15 minutes. Each code works once.
 - Five wrong passwords lock an IP out for 60 seconds. Behind a proxy, all clients share one IP for this and for throttling.
 - Everything in the site folder is public, including dotfiles. Don't put secrets there.

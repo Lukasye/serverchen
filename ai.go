@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -88,8 +89,16 @@ type toolCall struct {
 }
 
 type toolResult struct {
-	ID, Text string
-	Failed   bool
+	ID, Name, Text string
+	Failed         bool
+}
+
+// plain is the result for providers without a flag for errors.
+func (r toolResult) plain() string {
+	if r.Failed {
+		return "Error: " + r.Text
+	}
+	return r.Text
 }
 
 // refusal is the error for a request that the AI declines. Sending it again would not help.
@@ -97,19 +106,23 @@ type refusal struct{ msg string }
 
 func (r *refusal) Error() string { return r.msg }
 
-// chatModel is an AI provider. step sends the chat and returns the next reply; onText gets its text as it arrives.
-type chatModel interface {
-	step(ctx context.Context, turns []turn, onText func(string)) (*reply, error)
-}
-
 // ---- settings ----
 
-// aiSettings has the API key, so it is not part of Settings, which the API returns to everyone logged in.
+// aiSettings has the API keys, so it is not part of Settings, which the API returns to everyone logged in.
 type aiSettings struct {
-	Claude struct {
-		Key   string `json:"key"`
-		Model string `json:"model"`
-	} `json:"claude"`
+	Provider string   `json:"provider"` // claude | gemini | ollama
+	Claude   keyModel `json:"claude"`
+	Gemini   keyModel `json:"gemini"`
+	Ollama   struct {
+		URL     string `json:"url"`
+		Model   string `json:"model"`
+		Context int    `json:"context"`
+	} `json:"ollama"`
+}
+
+type keyModel struct {
+	Key   string `json:"key"`
+	Model string `json:"model"`
 }
 
 var (
@@ -120,9 +133,15 @@ var (
 
 func aiSettingsFile() string { return filepath.Join(cfg.aiDir, "settings.json") }
 
+func defaultAISettings() aiSettings {
+	s := aiSettings{Provider: "claude"}
+	s.Claude.Model, s.Gemini.Model = claudeDefaultModel, geminiDefaultModel
+	s.Ollama.URL, s.Ollama.Context = cfg.ollamaURL, ollamaDefaultContext
+	return s
+}
+
 func loadAISettings() (aiSettings, error) {
-	var s aiSettings
-	s.Claude.Model = claudeDefaultModel
+	s := defaultAISettings()
 	b, err := os.ReadFile(aiSettingsFile())
 	if errors.Is(err, fs.ErrNotExist) {
 		return s, nil
@@ -131,14 +150,26 @@ func loadAISettings() (aiSettings, error) {
 		return s, err
 	}
 	if json.Unmarshal(b, &s) != nil {
-		s = aiSettings{}
-		s.Claude.Model = claudeDefaultModel
-		log.Print("the AI settings are damaged, enter the API key again")
+		s = defaultAISettings()
+		log.Print("the AI settings are damaged, enter them again")
 	}
 	return s, nil
 }
 
-// changeAISettings takes any of "key" and "model". An empty key removes it.
+// model returns the chosen provider, or nil if something is missing to use it.
+func (s aiSettings) model() chatModel {
+	switch {
+	case s.Provider == "claude" && s.Claude.Key != "":
+		return claude{cfg.claudeURL, s.Claude.Key, s.Claude.Model}
+	case s.Provider == "gemini" && s.Gemini.Key != "":
+		return gemini{cfg.geminiURL, s.Gemini.Key, s.Gemini.Model}
+	case s.Provider == "ollama" && s.Ollama.Model != "":
+		return ollama{s.Ollama.URL, s.Ollama.Model, s.Ollama.Context}
+	}
+	return nil
+}
+
+// changeAISettings chooses "provider" and changes any of its "key" (empty removes it), "model", "url" and "context".
 func changeAISettings(in map[string]any) error {
 	aiSettingsMu.Lock()
 	defer aiSettingsMu.Unlock()
@@ -146,24 +177,48 @@ func changeAISettings(in map[string]any) error {
 	if err != nil {
 		return err
 	}
-	if v, ok := in["key"]; ok {
-		key, isText := v.(string)
-		key = strings.TrimSpace(key)
-		if !isText || (key != "" && !apiKey.MatchString(key)) {
-			return herr(400, "that is not an API key")
-		}
-		s.Claude.Key = key
+	before := s.Provider
+	if v, ok := in["provider"]; ok {
+		s.Provider, _ = v.(string)
 	}
-	if v, ok := in["model"]; ok {
-		model, _ := v.(string)
-		model = strings.TrimSpace(model)
-		if model == "" {
-			model = claudeDefaultModel
+	// text reads a setting; an empty one becomes def.
+	text := func(name, def string, ok func(string) bool, to *string) error {
+		v, given := in[name]
+		if !given {
+			return nil
 		}
-		if !modelName.MatchString(model) {
-			return herr(400, "that is not a model name")
+		t, isText := v.(string)
+		if t = strings.TrimSpace(t); t == "" {
+			t = def
 		}
-		s.Claude.Model = model
+		if !isText || (t != "" && !ok(t)) {
+			return herr(400, "that is not a valid "+name)
+		}
+		*to = t
+		return nil
+	}
+	switch s.Provider {
+	case "claude":
+		err = errors.Join(text("key", "", apiKey.MatchString, &s.Claude.Key), text("model", claudeDefaultModel, modelName.MatchString, &s.Claude.Model))
+	case "gemini":
+		err = errors.Join(text("key", "", apiKey.MatchString, &s.Gemini.Key), text("model", geminiDefaultModel, modelName.MatchString, &s.Gemini.Model))
+	case "ollama":
+		err = errors.Join(text("url", cfg.ollamaURL, webAddress, &s.Ollama.URL), text("model", "", modelName.MatchString, &s.Ollama.Model))
+		s.Ollama.URL = strings.TrimRight(s.Ollama.URL, "/")
+		if v, ok := in["context"]; ok && err == nil {
+			s.Ollama.Context, err = intIn(v, ollamaMinContext, ollamaMaxContext, "context size")
+		}
+	default:
+		err = herr(400, "unknown provider")
+	}
+	if err != nil {
+		return err
+	}
+	if s.Provider != before {
+		// Each provider has its own format for replies and cannot read another one's.
+		if err := newChat(); err != nil {
+			return err
+		}
 	}
 	b, err := json.Marshal(s)
 	if err != nil {
@@ -175,13 +230,24 @@ func changeAISettings(in map[string]any) error {
 	return writeFileAtomic(aiSettingsFile(), b, 0o600)
 }
 
+func webAddress(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == ""
+}
+
 func sendAISettings(w http.ResponseWriter) error {
 	s, err := loadAISettings()
 	if err != nil {
 		return err
 	}
-	// Never the key itself.
-	sendJSON(w, 200, map[string]any{"keySet": s.Claude.Key != "", "model": s.Claude.Model, "defaultModel": claudeDefaultModel})
+	// Never the keys themselves.
+	hide := func(k keyModel, def string) map[string]any {
+		return map[string]any{"keySet": k.Key != "", "model": k.Model, "defaultModel": def}
+	}
+	sendJSON(w, 200, map[string]any{
+		"provider": s.Provider, "ready": s.model() != nil,
+		"claude": hide(s.Claude, claudeDefaultModel), "gemini": hide(s.Gemini, geminiDefaultModel), "ollama": s.Ollama,
+	})
 	return nil
 }
 
@@ -208,6 +274,17 @@ func aiBusy() bool {
 	chat.Lock()
 	defer chat.Unlock()
 	return chat.cancel != nil
+}
+
+// newChat makes the AI forget everything so far.
+func newChat() error {
+	chat.Lock()
+	defer chat.Unlock()
+	if chat.cancel != nil {
+		return errAIBusy
+	}
+	chat.turns, chat.lines, chat.notes = nil, nil, nil
+	return nil
 }
 
 // noteForAI tells the AI with the next message what a user did to its changes.
@@ -284,8 +361,8 @@ func runChat(ctx context.Context, model chatModel, user, text string, send func(
 		// Every call needs a result, so these finish even if the user stops the AI now.
 		var results []toolResult
 		for _, c := range r.Calls {
-			label, text, err := runTool(c, user)
-			res := toolResult{ID: c.ID, Text: text}
+			label, text, err := runTool(c, user, model.readLimit())
+			res := toolResult{ID: c.ID, Name: c.Name, Text: text}
 			if err != nil {
 				var he *httpError
 				if !errors.As(err, &he) {
@@ -305,7 +382,7 @@ func runChat(ctx context.Context, model chatModel, user, text string, send func(
 }
 
 // runTool does what the AI asked for. label says it in a few words for the user.
-func runTool(c toolCall, user string) (label, result string, err error) {
+func runTool(c toolCall, user string, limit int) (label, result string, err error) {
 	var in struct {
 		Path, Folder, Content *string
 		OldText               *string `json:"old_text"`
@@ -340,7 +417,7 @@ func runTool(c toolCall, user string) (label, result string, err error) {
 	case "read_file":
 		var b []byte
 		if b, err = draftRead(path); err == nil {
-			result, err = excerpt(string(b), in.FirstLine)
+			result, err = excerpt(string(b), in.FirstLine, limit)
 		}
 	case "edit_file":
 		result, err = "Done.", draftReplace(path, *in.OldText, *in.NewText, user)
@@ -375,7 +452,7 @@ func listForAI(folder string) (string, error) {
 }
 
 // excerpt returns a text from a line on, as much as fits in one tool result.
-func excerpt(text string, first int) (string, error) {
+func excerpt(text string, first, limit int) (string, error) {
 	if text == "" {
 		return "(empty file)", nil
 	}
@@ -386,13 +463,13 @@ func excerpt(text string, first int) (string, error) {
 	}
 	var out strings.Builder
 	for i, l := range lines[first-1:] {
-		if out.Len()+len(l) <= maxAIRead {
+		if out.Len()+len(l) <= limit {
 			out.WriteString(l)
 			continue
 		}
 		if i == 0 {
 			// One huge line, probably generated code. Cut it without splitting a character.
-			return strings.ToValidUTF8(l[:maxAIRead], "") + fmt.Sprintf("\n(line %d is too long to show completely)", first), nil
+			return strings.ToValidUTF8(l[:limit], "") + fmt.Sprintf("\n(line %d is too long to show completely)", first), nil
 		}
 		fmt.Fprintf(&out, "(cut off; the file has %d lines, continue with first_line %d)", len(lines), first+i)
 		break
@@ -437,12 +514,9 @@ func chatRoute(w http.ResponseWriter, r *http.Request, who *identity) error {
 		return nil
 
 	case "DELETE /api/ai/chat":
-		chat.Lock()
-		defer chat.Unlock()
-		if chat.cancel != nil {
-			return errAIBusy
+		if err := newChat(); err != nil {
+			return err
 		}
-		chat.turns, chat.lines, chat.notes = nil, nil, nil
 		sendJSON(w, 200, map[string]bool{"ok": true})
 		return nil
 
@@ -459,10 +533,11 @@ func chatRoute(w http.ResponseWriter, r *http.Request, who *identity) error {
 		if err != nil {
 			return err
 		}
-		if s.Claude.Key == "" {
-			return herr(409, "add an API key in Settings first")
+		model := s.model()
+		if model == nil {
+			return herr(409, "set up the AI in Settings first")
 		}
-		return streamChat(w, r, claude{cfg.claudeURL, s.Claude.Key, s.Claude.Model}, who.name, text)
+		return streamChat(w, r, model, who.name, text)
 	}
 	return herr(404, "not found")
 }

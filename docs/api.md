@@ -43,8 +43,8 @@ Authenticate with the login session cookie, or with an API token: `Authorization
 | DELETE | `/api/ai/file?path=` | Propose to delete a file |
 | POST | `/api/ai/reset[?path=]` | Drop the change of one file, or all changes without `path` |
 | POST | `/api/ai/accept?rev=` | *Login only.* Publish all changes, after saving the site as a version. `rev` is the one from `/api/ai` that you reviewed; refused with 409 if the changes are different now, or if one has a conflict. Both `reset` and `accept` get 409 while the AI is working |
-| GET | `/api/ai/settings` | *Login only.* `{keySet, model, defaultModel}`. The API key itself is never returned |
-| PUT | `/api/ai/settings` | *Login only.* JSON with any of `key` (empty removes it) and `model` (empty means the default) |
+| GET | `/api/ai/settings` | *Login only.* `{provider, ready, claude: {keySet, model, defaultModel}, gemini: {...}, ollama: {url, model, context}}`. `provider` is the one in use: `claude`, `gemini` or `ollama`. `ready` is false while something is missing to use it. API keys are never returned |
+| PUT | `/api/ai/settings` | *Login only.* JSON with any of `provider` and its settings: `key` (empty removes it) and `model` for Claude and Gemini; `url`, `model` and `context` (tokens) for Ollama. An empty `model` or `url` means the default. Another provider starts a new chat; 409 while the AI is working |
 | GET | `/api/ai/chat` | *Login only.* `{lines: [{kind, text, user}], busy}`. `kind` is `user`, `ai`, `tool` or `error` |
 | POST | `/api/ai/chat` | *Login only.* `{"message": "..."}` lets the AI work. Answers with server-sent events, each a line as above; `ai` text comes in pieces, and a last `done` has the token count. Closing the connection stops the AI. 409 if it is already working |
 | POST | `/api/ai/chat/stop` | *Login only.* Stops the AI. Changes made so far stay pending |

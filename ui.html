@@ -19,6 +19,7 @@
   :focus-visible, .btn:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
 
   td.act { text-align: right; white-space: nowrap; }
+  select { font: inherit; color: inherit; background: var(--paper); padding: .35rem .6rem; border: 1px solid var(--ink); border-radius: 6px; }
   input.text { padding: .35rem .6rem; border: 1px solid var(--ink); border-radius: 6px; }
   code { font-size: 1rem; user-select: all; overflow-wrap: anywhere; }
 
@@ -130,7 +131,7 @@
     <div id="paneAi" hidden>
       <div class="card">
         <div class="bar">
-          <b class="grow">Chat</b>
+          <b>Chat</b> <span id="chatModel" class="muted grow"></span>
           <button id="chatNew">New chat</button>
         </div>
         <div id="chatLines" class="chat"></div>
@@ -181,13 +182,24 @@
       </div>
       <div class="card" id="aiSettings" hidden>
         <div class="bar"><b>AI</b> <span id="aiKeyState" class="muted"></span></div>
-        <div class="muted">Everyone who logs in here uses the same Claude API key, and its account pays. The AI reads files of the site, which sends them to Anthropic.</div>
-        <form id="aiForm" class="bar">
-          <input id="aiKey" type="password" class="text" placeholder="Claude API key" aria-label="Claude API key" autocomplete="off">
-          <input id="aiModel" class="text" list="aiModels" aria-label="Claude model" autocomplete="off" spellcheck="false">
-          <datalist id="aiModels"><option value="claude-opus-5-6"><option value="claude-sonnet-5-6"><option value="claude-haiku-5-5"></datalist>
-          <button type="submit" class="solid">Save</button>
-          <button type="button" id="aiKeyRemove">Remove key</button>
+        <form id="aiForm">
+          <div class="bar">
+            <select id="aiProvider" aria-label="AI provider">
+              <option value="claude">Claude</option>
+              <option value="gemini">Gemini</option>
+              <option value="ollama">Ollama</option>
+            </select>
+            <input id="aiKey" type="password" class="text" aria-label="API key" autocomplete="off">
+            <input id="aiUrl" class="text" aria-label="Address of Ollama" autocomplete="off" spellcheck="false">
+            <input id="aiModel" class="text" list="aiModels" aria-label="Model" autocomplete="off" autocapitalize="none" spellcheck="false">
+            <datalist id="aiModels"></datalist>
+            <label id="aiContextBox">context <input id="aiContext" type="number" min="8192" step="1" class="num"> tokens</label>
+          </div>
+          <div class="muted" id="aiAbout"></div>
+          <div class="bar">
+            <button type="submit" class="solid">Save</button>
+            <button type="button" id="aiKeyRemove">Remove key</button>
+          </div>
         </form>
       </div>
     </div>
@@ -627,26 +639,56 @@ $('aiAccept').onclick = function () {
   aiAction(api('POST', '/api/ai/accept?rev=' + q(ai.rev)).then(function () { return go('').catch(function () {}); }), 'The changes are live');
 };
 
-function showAiSettings(s) {
-  $('aiSettings').hidden = false;
+var aiSettings = null;
+var aiProviders = {
+  claude: { name: 'Claude', models: ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'],
+    about: 'Everyone who logs in here uses this API key, and its account pays. The files that the AI reads are sent to Anthropic.' },
+  gemini: { name: 'Gemini', models: ['gemini-4-hydrogen', 'gemini-helium', 'gemini-4-carbon'],
+    about: 'Everyone who logs in here uses this API key. The files that the AI reads are sent to Google, which may use them to improve its products if the key is on the free tier.' },
+  ollama: { name: 'Ollama', models: [],
+    about: 'Runs on your own computer, so nothing leaves it. The model must support tools. Small models often make mistakes. A larger context fits longer files and chats, but needs more memory.' }
+};
+// showProvider fills the form with the saved settings of the chosen provider.
+function showProvider() {
+  var id = $('aiProvider').value;
+  var p = aiProviders[id];
+  var s = aiSettings[id];
+  var local = id === 'ollama';
+  $('aiKey').hidden = local;
+  $('aiUrl').hidden = $('aiContextBox').hidden = !local;
   $('aiKey').value = '';
-  $('aiKey').placeholder = s.keySet ? 'New API key' : 'Claude API key';
-  $('aiKeyState').textContent = s.keySet ? 'API key saved' : 'no API key';
+  $('aiKey').placeholder = s.keySet ? 'New API key' : p.name + ' API key';
   $('aiKeyRemove').hidden = !s.keySet;
   $('aiModel').value = s.model;
-  $('aiModel').placeholder = s.defaultModel;
+  $('aiModel').placeholder = s.defaultModel || 'Model';
+  $('aiUrl').value = s.url || '';
+  $('aiContext').value = s.context || '';
+  $('aiAbout').textContent = p.about;
+  $('aiModels').textContent = '';
+  p.models.forEach(function (m) { var o = document.createElement('option'); o.value = m; $('aiModels').appendChild(o); });
+}
+function showAiSettings(s) {
+  aiSettings = s;
+  $('aiSettings').hidden = false;
+  $('aiKeyState').textContent = s.ready ? 'using ' + aiProviders[s.provider].name + ', ' + s[s.provider].model : 'not set up';
+  $('aiProvider').value = s.provider;
+  showProvider();
 }
 function loadAiSettings() { return api('GET', '/api/ai/settings').then(showAiSettings); }
+function saveAiSettings(body, okText) {
+  if (body.provider !== aiSettings.provider && !confirm('Switch to ' + aiProviders[body.provider].name + '? This starts a new chat.')) return;
+  api('PUT', '/api/ai/settings', body).then(function (s) { showAiSettings(s); show(okText); }).catch(fail);
+}
+$('aiProvider').onchange = showProvider;
 $('aiForm').onsubmit = function (ev) {
   ev.preventDefault();
-  var body = { model: $('aiModel').value };
-  if ($('aiKey').value) body.key = $('aiKey').value;
-  api('PUT', '/api/ai/settings', body).then(function (s) { showAiSettings(s); show('AI settings saved'); }).catch(fail);
+  var body = { provider: $('aiProvider').value, model: $('aiModel').value };
+  if (body.provider === 'ollama') { body.url = $('aiUrl').value; body.context = Number($('aiContext').value); }
+  else if ($('aiKey').value) body.key = $('aiKey').value;
+  saveAiSettings(body, 'AI settings saved');
 };
 $('aiKeyRemove').onclick = function () {
-  if (confirm('Remove the API key? Nobody can chat with the AI until there is a new one.')) {
-    api('PUT', '/api/ai/settings', { key: '' }).then(function (s) { showAiSettings(s); show('API key removed'); }).catch(fail);
-  }
+  if (confirm('Remove the API key? The AI cannot be used with this provider until there is a new one.')) saveAiSettings({ provider: $('aiProvider').value, key: '' }, 'API key removed');
 };
 
 var sending = false; // this page waits for an answer of the AI
@@ -678,8 +720,10 @@ function loadChat() {
     $('chatLines').textContent = '';
     r[0].lines.forEach(chatLine);
     $('chatLines').scrollTop = $('chatLines').scrollHeight;
-    $('chatSend').disabled = !r[1].keySet;
-    chatBusy(r[0].busy, r[0].busy ? 'The AI is working...' : r[1].keySet ? '' : 'Add a Claude API key in Settings to use the chat.');
+    var s = r[1];
+    $('chatSend').disabled = !s.ready;
+    $('chatModel').textContent = s.ready ? aiProviders[s.provider].name + ', ' + s[s.provider].model : '';
+    chatBusy(r[0].busy, r[0].busy ? 'The AI is working...' : s.ready ? '' : 'Set up the AI in Settings to use the chat.');
     // Someone else's message, or one from before a reload: look again until it is answered.
     if (r[0].busy) chatTimer = setTimeout(function () { if (!$('paneAi').hidden) Promise.all([loadChat(), loadAi()]).catch(fail); }, 3000);
   });

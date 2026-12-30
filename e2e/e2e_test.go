@@ -456,12 +456,12 @@ func TestAiChat(t *testing.T) {
 	defer claude.Close()
 	u := openLoggedIn(t, "ANTHROPIC_BASE_URL="+claude.URL)
 	u.click("#tabAi")
-	u.waitText("#chatState", "Add a Claude API key in Settings")
+	u.waitText("#chatState", "Set up the AI in Settings")
 	u.click("#tabSettings")
-	u.waitText("#aiKeyState", "no API key")
+	u.waitText("#aiKeyState", "not set up")
 	u.do(chromedp.SetValue(chromedp.CSS("#aiKey"), "sk-test"))
 	u.click("#aiForm .solid")
-	u.waitText("#aiKeyState", "API key saved")
+	u.waitText("#aiKeyState", "using Claude, claude-opus-5-6")
 	u.wait("the key to be gone from the page", `document.querySelector('#aiKey').value === ''`)
 
 	u.click("#tabAi")
@@ -485,4 +485,15 @@ func TestAiChat(t *testing.T) {
 	u.waitText("#chatLines", "Make a page") // the chat survives a reload
 	u.click("#chatNew")
 	u.wait("an empty chat", `!document.querySelector('#chatLines').firstChild`)
+
+	u.click("#tabSettings")
+	u.waitText("#aiKeyState", "using Claude")
+	u.wait("Ollama to be chosen", `(document.querySelector('#aiProvider').value = 'ollama', document.querySelector('#aiProvider').onchange(), true)`)
+	u.wait("the fields for Ollama", `document.querySelector('#aiKey').hidden && !document.querySelector('#aiUrl').hidden`)
+	u.do(chromedp.SetValue(chromedp.CSS("#aiModel"), "gemma4"))
+	u.click("#aiForm .solid")
+	u.waitText("#aiKeyState", "using Ollama, gemma4")
+	if dir := os.Getenv("SHOTS"); dir != "" {
+		u.shot(filepath.Join(dir, "settings.png"))
+	}
 }

@@ -29,6 +29,8 @@ type config struct {
 	versionsDir    string // empty: version history is unavailable
 	aiDir          string // empty: AI editing is unavailable
 	claudeURL      string // Claude's API
+	geminiURL      string // Gemini's OpenAI-compatible API
+	ollamaURL      string // suggested in the settings
 	siteDir        string
 	maxUpload      int64 // bytes: single upload / archive
 	maxExtract     int64 // bytes: total after extraction
@@ -86,6 +88,8 @@ func loadConfig() error {
 		settingsFile: os.Getenv("SETTINGS_FILE"),
 		versionsDir:  os.Getenv("VERSIONS_DIR"),
 		claudeURL:    strings.TrimRight(getenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com"), "/"),
+		geminiURL:    strings.TrimRight(getenv("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai"), "/"),
+		ollamaURL:    strings.TrimRight(getenv("OLLAMA_URL", "http://localhost:11434"), "/"),
 	}
 	if c.adminPort, err = port("ADMIN_PORT", 9090); err != nil {
 		return err
