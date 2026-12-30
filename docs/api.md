@@ -39,6 +39,7 @@ Authenticate with the login session cookie, or with an API token: `Authorization
 | GET | `/api/ai` | Changes waiting for review: `{available, changes: [{path, action, user, time, conflict}], rev, canUndo}`. `action` is `create`, `edit` or `delete`. `conflict` is true if the site's file changed since. `available` is false when `AI_DIR` is not set; all requests below then get 409 |
 | GET | `/api/ai/diff?path=` | `{hunks: [{oldStart, newStart, lines: [{op, text}]}], text}` for one change. `text` is false if the site's file is not text or over 1 MB |
 | GET | `/api/ai/file?path=` | A text file as it would be after accepting; unchanged files come from the site |
+| POST | `/api/ai/preview` | *Login only.* `{url}`: a path on the admin port that shows the site with all changes applied. It needs no cookie, so keep it secret; it works until this login ends |
 | PUT | `/api/ai/file?path=` | Propose the request body as the new content of `path`: UTF-8 text, 1 MB at most. Up to 200 files can wait at once |
 | DELETE | `/api/ai/file?path=` | Propose to delete a file |
 | POST | `/api/ai/reset[?path=]` | Drop the change of one file, or all changes without `path` |

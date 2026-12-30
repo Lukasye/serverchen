@@ -82,7 +82,7 @@ func serve(name string, h http.Handler, after func(status int)) http.Handler {
 			if cfg.logRequests {
 				// Cookies and query strings can carry secrets; log the path only.
 				fmt.Printf("%s %s %s %s %s %d %dms %s\n", time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), name,
-					remoteIP(r), r.Method, strings.SplitN(r.RequestURI, "?", 2)[0], sw.status,
+					remoteIP(r), r.Method, hidePreviewKey(strings.SplitN(r.RequestURI, "?", 2)[0]), sw.status,
 					time.Since(start).Milliseconds(), strconv.Quote(orDash(r.UserAgent())))
 			}
 		}()

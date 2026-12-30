@@ -22,6 +22,7 @@ type session struct {
 	user    string
 	expires time.Time
 	newTOTP []byte // secret shown during setup, not confirmed yet
+	preview string // key in the address of the preview, see previewURL
 }
 
 type failure struct {

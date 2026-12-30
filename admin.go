@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -60,6 +61,10 @@ func adminRoute(w http.ResponseWriter, r *http.Request) error {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "no-referrer")
+
+	if strings.HasPrefix(r.URL.Path, previewPrefix) {
+		return previewHandler(w, r)
+	}
 
 	// Cookies are shared across ports of one host, so the site on :8080 could otherwise
 	// make the browser send authenticated requests to the admin port. Same-origin only.

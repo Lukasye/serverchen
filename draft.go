@@ -636,6 +636,17 @@ func draftRoute(w http.ResponseWriter, r *http.Request, who *identity) (handled 
 		w.Write(b)
 		return true, nil
 
+	case "POST /api/ai/preview":
+		if who.session == "" {
+			return true, herr(403, "the preview works only after logging in, not with a token")
+		}
+		u, err := previewURL(who.session)
+		if err != nil {
+			return true, err
+		}
+		sendJSON(w, 200, map[string]string{"url": u})
+		return true, nil
+
 	case "PUT /api/ai/file":
 		b, rerr := io.ReadAll(io.LimitReader(r.Body, maxDraftFile+1))
 		if rerr != nil {

@@ -145,12 +145,22 @@
       <div class="card">
         <div class="bar">
           <b class="grow">Pending changes</b>
+          <button id="aiPreview">Preview</button>
           <button id="aiReload">Reload</button>
           <button id="aiReset">Reset</button>
           <button id="aiAccept" class="solid">Accept</button>
         </div>
         <div class="muted">Nothing here is on the site until you accept it. Reset drops all of it.</div>
         <div id="aiList"></div>
+      </div>
+      <div id="aiShown" class="card" hidden>
+        <div class="bar">
+          <b class="grow">Preview</b>
+          <a id="aiOpen" target="_blank" rel="noopener">Open in new tab</a>
+          <button id="aiHide">Close</button>
+        </div>
+        <div class="muted bar">The site with the pending changes. Pages cannot save data here, so some scripts may not work.</div>
+        <iframe id="aiFrame" title="Preview of the pending changes" sandbox="allow-scripts allow-forms allow-popups"></iframe>
       </div>
     </div>
     <div id="paneStatus" hidden>
@@ -571,8 +581,29 @@ function loadAi() {
     d.changes.forEach(function (c) { $('aiList').appendChild(aiChange(c, d.changes.length <= 10)); });
     if (!d.changes.length) $('aiList').textContent = 'No pending changes.';
     $('aiAccept').disabled = sending || !d.changes.length || d.changes.some(function (c) { return c.conflict; });
+    $('aiPreview').disabled = !d.changes.length;
+    if (!d.changes.length) hidePreview();
+    else if (!$('aiShown').hidden && previewRev !== d.rev) return showPreview();
   });
 }
+var previewRev = ''; // the changes that the preview shows
+function hidePreview() { $('aiShown').hidden = true; $('aiFrame').removeAttribute('src'); }
+// showPreview opens the home page, or the first changed page if the home page stays the same.
+function showPreview() {
+  var rev = ai.rev;
+  var pages = ai.changes.filter(function (c) { return c.action !== 'delete' && /\.html$/i.test(c.path); }).map(function (c) { return c.path; });
+  var page = !pages.length || pages.indexOf('index.html') >= 0 ? '' : pages[0].split('/').map(encodeURIComponent).join('/');
+  return api('POST', '/api/ai/preview').then(function (d) {
+    previewRev = rev;
+    $('aiOpen').href = d.url + page;
+    $('aiFrame').src = d.url + page;
+    $('aiShown').hidden = false;
+  });
+}
+$('aiPreview').onclick = function () {
+  showPreview().then(function () { $('aiShown').scrollIntoView({ behavior: 'smooth' }); }).catch(fail);
+};
+$('aiHide').onclick = hidePreview;
 function aiChange(c, open) {
   var box = document.createElement('details');
   var head = document.createElement('summary');

@@ -1,7 +1,7 @@
 # serverchen
 
-A tiny static-site host with an admin page for one or more users. One Go binary, no database, about 6 MB of RAM at idle,
-Docker image under 10 MB. Runs on a Raspberry Pi (`arm64`, `arm/v7`) and on `amd64`.
+A tiny static-site host with an admin page for one or more users. One Go binary, no database, about 8 MB of RAM at idle,
+Docker image of about 11 MB. Runs on a Raspberry Pi (`arm64`, `arm/v7`) and on `amd64`.
 
 ![The admin page, showing the Preview tab](docs/screenshot.png)
 
@@ -49,6 +49,7 @@ Choose an AI in **Settings**, then tell it in the **AI** tab what to change:
 The AI can list, read, edit, create and delete text files (up to 1 MB each), and nothing else. Its changes are kept outside
 the site until you decide:
 
+- **Preview** shows the site with the changes applied.
 - **Accept** publishes all of them at once, as one version you can restore.
 - **Discard** drops one change, **Reset** drops all of them.
 
@@ -62,6 +63,8 @@ Good to know:
 - Ollama needs a strong computer, and small models often make mistakes. serverchen asks for a context of 32768 tokens; a
   larger one fits longer files and chats, but needs more memory. Ollama has no password, so do not open its port to the
   internet. On another computer it must listen on the network: start it there with `OLLAMA_HOST=0.0.0.0`.
+- The preview is sandboxed, so scripts written by the AI cannot reach the admin page. They also cannot use cookies or
+  local storage, and links that a script puts together may not work. Its address is secret and works until you log out.
 - Text in a file can mislead an AI. Read the diff before you accept it.
 - The chat is lost at a restart. Pending changes are not.
 

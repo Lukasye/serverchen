@@ -497,3 +497,39 @@ func TestAiChat(t *testing.T) {
 		u.shot(filepath.Join(dir, "settings.png"))
 	}
 }
+
+func TestAiPreview(t *testing.T) {
+	u := openLoggedIn(t)
+	u.upload("one.zip", "<h1>one</h1>\n")
+	propose := func(path, content string) {
+		t.Helper()
+		u.do(chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`api('PUT', '/api/ai/file?path=%s', %q, 'text/plain'), undefined`, path, content)))
+		u.wait("the change to "+path, fmt.Sprintf(`(document.querySelector('#aiReload').click(), document.querySelector('#aiList').textContent.includes(%q))`, path))
+	}
+	u.click("#tabAi")
+	u.wait("Preview to be off", `document.querySelector('#aiPreview').disabled`)
+	propose("look.css", "h1 { color: rgb(1, 2, 3); }")
+	propose("part.mjs", "export const word = 'module';")
+	// The page reports what it can reach.
+	propose("index.html", `<!doctype html><link rel="stylesheet" href="/look.css"><h1>two</h1><script type="module">
+import { word } from "/part.mjs";
+const attempt = async f => { try { return String(await f()); } catch { return 'blocked'; } };
+parent.postMessage([word, getComputedStyle(document.querySelector('h1')).color, origin,
+  await attempt(() => parent.document.title), await attempt(() => document.cookie),
+  await attempt(async () => (await fetch('/api' + '/files')).status),
+  await attempt(() => { top.location.href = 'about:blank'; return 'moved'; })].join('|'), '*');
+</script>`)
+	u.do(chromedp.Evaluate[chromedp.Void](`addEventListener('message', e => { window.report = e.data; }), undefined`))
+	u.click("#aiPreview")
+	u.wait("the report of the page", `window.report === 'module|rgb(1, 2, 3)|null|blocked|blocked|blocked|blocked'`)
+	if dir := os.Getenv("SHOTS"); dir != "" {
+		u.shot(filepath.Join(dir, "preview.png"))
+	}
+	u.do(chromedp.Evaluate[chromedp.Void](`window.report = '', undefined`))
+	propose("look.css", "h1 { color: rgb(4, 5, 6); }")
+	u.wait("the preview to follow the changes", `(window.report || '').includes('rgb(4, 5, 6)')`)
+	u.wantIndex("<h1>one</h1>\n")
+	u.click("#aiAccept")
+	u.waitText("#msg", "The changes are live")
+	u.wait("the preview to close", `document.querySelector('#aiShown').hidden`)
+}
