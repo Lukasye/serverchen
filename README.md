@@ -151,7 +151,7 @@ The variables above work too, except `SITE_PORT_HOST`, `SITE_DIR_HOST`, `PUID` a
 - Everything in the site folder is public, including dotfiles. Don't put secrets there.
 - Uploads cannot write outside the site folder, and the container runs as an unprivileged user.
 
-The site has no TLS or compression either; put Caddy, nginx or Traefik in front for those.
+The site has no TLS either; put Caddy, nginx or Traefik in front for that. Text files of up to 2 MB are sent with gzip.
 Versions are saved only before archive uploads, restores and accepted AI changes, so they don't replace backups.
 
 ## Troubleshooting
@@ -159,6 +159,7 @@ Versions are saved only before archive uploads, restores and accepted AI changes
 | Symptom | Fix |
 |---|---|
 | Site shows 404 after an upload | Upload again with *strip top-level folder* ticked |
+| The Preview tab says "refused to connect" | Set `SITE_PUBLIC_URL` to the address of your site. Without it, the tab uses the host of the admin page with the site's port, which a proxy or tunnel does not pass on |
 | Uploads fail on Linux | Set `PUID` / `PGID` to the owner of `./site` |
 | Container exits at start | Set your own `ADMIN_PASSWORD`; the example value is refused. A damaged `users.json` also stops it. See `docker compose logs` |
 | Two-factor codes are always wrong | Set the clocks of the server and the phone; they may differ by 30 seconds. A Raspberry Pi has no battery clock and needs network time |

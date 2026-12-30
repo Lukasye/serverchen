@@ -16,6 +16,10 @@ concurrency:
 env:
   # renovate: datasource=go depName=github.com/caarlos0/svu/v3
   SVU_VERSION: v3.4.4
+  # renovate: datasource=go depName=honnef.co/go/tools
+  STATICCHECK_VERSION: v0.8.2
+  # renovate: datasource=go depName=golang.org/x/vuln
+  GOVULNCHECK_VERSION: v1.11.0
 
 jobs:
   test:
@@ -28,7 +32,9 @@ jobs:
           cache-dependency-path: e2e/go.sum
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
-      - run: go test ./...
+      - run: go run "honnef.co/go/tools/cmd/staticcheck@$STATICCHECK_VERSION" ./...
+      - run: go run "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION" ./...
+      - run: go test -race ./...
       - name: Browser tests (Chrome is preinstalled on the runner)
         working-directory: e2e
         # Ubuntu blocks the user namespaces that Chrome's sandbox needs; allow them on this throwaway machine.

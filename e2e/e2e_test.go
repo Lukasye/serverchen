@@ -109,6 +109,13 @@ func open(t *testing.T, env ...string) *ui {
 		}
 	}()
 	u.do(chromedp.Navigate(u.admin), chromedp.WaitVisible(chromedp.CSS("#password")))
+	// The Content-Security-Policy must not block anything that the page needs.
+	u.do(chromedp.Evaluate[chromedp.Void](`window.blocked = [], addEventListener('securitypolicyviolation', e => blocked.push(e.violatedDirective + ' ' + e.blockedURI)), undefined`))
+	t.Cleanup(func() {
+		if got, err := chromedp.Run(u.ctx, chromedp.Evaluate[string](`(window.blocked || []).join(', ')`)); err == nil && got != "" {
+			t.Errorf("blocked by the Content-Security-Policy: %s", got)
+		}
+	})
 	return u
 }
 

@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>serverchen</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<form id="loginForm" class="login">
+  <h1>serverchen</h1>
+  <p>Sign in to manage your site.</p>
+  <input id="username" placeholder="User name" aria-label="User name" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus>
+  <input id="password" type="password" placeholder="Password" aria-label="Password" autocomplete="current-password">
+  <input id="code" placeholder="Code from your authenticator app" aria-label="Code from your authenticator app" autocomplete="one-time-code" inputmode="numeric" hidden>
+  <button type="submit" class="solid">Log in</button>
+</form>
+<form id="totpForm" class="login" hidden>
+  <h1>Two-factor login</h1>
+  <p id="totpWhy">Scan this with an authenticator app, then enter the code it shows.</p>
+  <svg id="totpQr" role="img" aria-label="QR code for the authenticator app"><rect width="100%" height="100%" fill="#fff"/><path fill="#000"/></svg>
+  <div>No camera? Enter this key: <code id="totpKey"></code></div>
+  <input id="totpCode" placeholder="6-digit code" aria-label="6-digit code" autocomplete="one-time-code" inputmode="numeric">
+  <button type="submit" class="solid">Turn on</button>
+  <button type="button" id="totpCancel">Cancel</button>
+</form>
+<form id="firstForm" class="login" hidden>
+  <h1>serverchen</h1>
+  <p>Choose your own password.</p>
+  <input id="firstPw" type="password" placeholder="New password" aria-label="New password" autocomplete="new-password">
+  <input id="firstPw2" type="password" placeholder="Repeat it" aria-label="Repeat the new password" autocomplete="new-password">
+  <button type="submit" class="solid">Save</button>
+</form>
+
+<div id="app" hidden>
+  <header>
+    <div class="wrap">
+      <div class="top"><strong>serverchen</strong><span><span id="whoami"></span> <button id="logout">Log out</button></span></div>
+      <nav class="tabs">
+        <button id="tabFiles" class="on">Files</button>
+        <button id="tabAi" hidden>AI</button>
+        <button id="tabPreview">Preview</button>
+        <button id="tabStatus">Visits</button>
+        <button id="tabSettings">Settings</button>
+        <button id="tabUsers">Users</button>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <div id="panePreview" hidden>
+      <div class="bar"><button id="reload">Reload</button><a id="siteLink" target="_blank" rel="noopener">Open in new tab</a></div>
+      <iframe id="frame" title="Site preview" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>
+    </div>
+    <div id="paneAi" hidden>
+      <div class="card">
+        <div class="bar">
+          <b>Chat</b> <span id="chatModel" class="muted grow"></span>
+          <button id="chatNew">New chat</button>
+        </div>
+        <div id="chatLines" class="chat"></div>
+        <div id="chatState" class="muted" role="status"></div>
+        <form id="chatForm" class="bar">
+          <textarea id="chatText" rows="2" placeholder="What should change on the site?" aria-label="Message to the AI"></textarea>
+          <button type="submit" id="chatSend" class="solid">Send</button>
+          <button type="button" id="chatStop" hidden>Stop</button>
+        </form>
+      </div>
+      <div class="card">
+        <div class="bar">
+          <b class="grow">Pending changes</b>
+          <button id="aiPreview">Preview</button>
+          <button id="aiReload">Reload</button>
+          <button id="aiReset">Reset</button>
+          <button id="aiAccept" class="solid">Accept</button>
+        </div>
+        <div class="muted">Nothing here is on the site until you accept it. Reset drops all of it.</div>
+        <div id="aiList"></div>
+      </div>
+      <div id="aiShown" class="card" hidden>
+        <div class="bar">
+          <b class="grow">Preview</b>
+          <a id="aiOpen" target="_blank" rel="noopener">Open in new tab</a>
+          <button id="aiHide">Close</button>
+        </div>
+        <div class="muted bar">The site with the pending changes. Pages cannot save data here, so some scripts may not work.</div>
+        <iframe id="aiFrame" title="Preview of the pending changes" sandbox="allow-scripts allow-forms allow-popups"></iframe>
+      </div>
+    </div>
+    <div id="paneStatus" hidden>
+      <div class="card">
+        <div class="bar"><b>Visits, last 7 days (per hour)</b></div>
+        <div class="muted" id="totals"></div>
+        <div class="chart" id="chart"></div>
+      </div>
+    </div>
+    <div id="paneSettings" hidden>
+      <div class="card">
+        <div class="bar"><b>Request throttling</b></div>
+        <div class="bar">
+          <label><input id="thrOn" type="checkbox"> limit the public site</label>
+          <label>to <input id="thrMax" type="number" min="1" step="1" class="num"> requests per minute per visitor IP</label>
+        </div>
+        <div class="muted">Extra requests get HTTP 429 until the minute is over. Behind a reverse proxy all visitors share the proxy's IP.</div>
+        <div class="bar"><button id="thrSave" class="solid">Save</button></div>
+      </div>
+      <div class="card">
+        <div class="bar"><b>Versions</b></div>
+        <div class="muted" id="verOff" hidden>Version history is not configured (set VERSIONS_DIR).</div>
+        <div class="bar">
+          <label>Keep the last <input id="keepN" type="number" min="0" step="1" class="num"> old versions (0 = off)</label>
+          <button id="keepSave" class="solid">Save</button>
+        </div>
+        <div class="muted">The whole site is saved before each archive upload, each restore and each accepted AI change. Versions from AI changes are counted separately. Lowering the number deletes the oldest versions.</div>
+        <table id="verList"></table>
+      </div>
+      <div class="card" id="aiSettings" hidden>
+        <div class="bar"><b>AI</b> <span id="aiKeyState" class="muted"></span></div>
+        <form id="aiForm">
+          <div class="bar">
+            <select id="aiProvider" aria-label="AI provider">
+              <option value="claude">Claude</option>
+              <option value="gemini">Gemini</option>
+              <option value="ollama">Ollama</option>
+            </select>
+            <input id="aiKey" type="password" class="text" aria-label="API key" autocomplete="off">
+            <input id="aiUrl" class="text" aria-label="Address of Ollama" autocomplete="off" spellcheck="false">
+            <input id="aiModel" class="text" list="aiModels" aria-label="Model" autocomplete="off" autocapitalize="none" spellcheck="false">
+            <datalist id="aiModels"></datalist>
+            <label id="aiContextBox">context <input id="aiContext" type="number" min="8192" step="1" class="num"> tokens</label>
+          </div>
+          <div class="muted" id="aiAbout"></div>
+          <div class="bar">
+            <button type="submit" class="solid">Save</button>
+            <button type="button" id="aiKeyRemove">Remove key</button>
+          </div>
+        </form>
+      </div>
+    </div>
+    <div id="paneUsers" hidden>
+      <div class="card">
+        <div class="bar"><b>Users</b></div>
+        <div class="muted">Everyone here has the same rights, including adding and removing users.</div>
+        <div id="usersUnsaved" hidden><b>Changes to users are lost at the next restart: USERS_FILE is not set.</b></div>
+        <table id="userList"></table>
+        <form id="userForm" class="bar">
+          <input id="newUser" class="text" placeholder="User name" aria-label="New user name" autocomplete="off" autocapitalize="none" spellcheck="false">
+          <button type="submit" class="solid">Add user</button>
+        </form>
+        <div class="bar" id="userSecret" hidden></div>
+        <div class="bar"><label><input id="totpAll" type="checkbox"> require two-factor login for all users</label></div>
+      </div>
+      <div class="card">
+        <div class="bar"><b>Your password</b></div>
+        <form id="pwForm" class="bar">
+          <input id="curPw" type="password" class="text" placeholder="Current password" aria-label="Current password" autocomplete="current-password">
+          <input id="newPw" type="password" class="text" placeholder="New password" aria-label="Your new password" autocomplete="new-password">
+          <input id="newPw2" type="password" class="text" placeholder="Repeat it" aria-label="Repeat your new password" autocomplete="new-password">
+          <button type="submit" class="solid">Change password</button>
+        </form>
+        <div class="muted">This logs you out everywhere else. Your API tokens keep working.</div>
+      </div>
+      <div class="card">
+        <div class="bar"><b>Your two-factor login</b> <span id="totpState" class="muted"></span></div>
+        <div class="muted">Logging in then also needs a code from an authenticator app on your phone. API tokens work without a code.</div>
+        <form id="totpBar" class="bar">
+          <input id="totpPw" type="password" class="text" placeholder="Current password" aria-label="Current password for two-factor login" autocomplete="current-password">
+          <button type="submit" id="totpSetup" class="solid">Set up</button>
+          <button type="button" id="totpOff">Turn off</button>
+        </form>
+      </div>
+      <div class="card">
+        <div class="bar"><b>Your API tokens</b></div>
+        <div class="muted">For scripts. A token can manage the site and its settings, but not users, passwords or tokens.</div>
+        <table id="tokenList"></table>
+        <form id="tokenForm" class="bar">
+          <input id="newToken" class="text" placeholder="What is it for?" aria-label="Token name" autocomplete="off">
+          <button type="submit" class="solid">Create token</button>
+        </form>
+        <div class="bar" id="tokenSecret" hidden></div>
+      </div>
+    </div>
+    <div id="paneFiles">
+      <div class="card">
+        <div class="bar">
+          <label class="btn">Upload archive (.zip / .tar.gz)<input id="archive" type="file" accept=".zip,.tgz,.gz"></label>
+          <label><input id="strip" type="checkbox" checked> strip top-level folder</label>
+        </div>
+      </div>
+      <div id="prog" class="msg" hidden><div id="progText"></div><progress id="progBar" max="100"></progress></div>
+      <div class="card">
+        <div class="bar">
+          <button id="up">&#8593; Up</button>
+          <b id="cwd" class="grow">/</b>
+          <button id="mkdir">New folder</button>
+          <button id="zip" class="solid">Download as .zip</button>
+        </div>
+        <table id="list"></table>
+      </div>
+      <div class="muted" id="info"></div>
+    </div>
+  </main>
+</div>
+<div id="msg" class="msg" hidden></div>
+
+<script src="/app.js"></script>
+</body>
+</html>
